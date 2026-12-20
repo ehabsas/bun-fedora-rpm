@@ -81,8 +81,9 @@ printf '%s  %s\n' "${EXPECTED_DIGEST#sha256:}" \
 
 # License from the exact upstream release tag.
 curl --fail --show-error --location --retry 3 \
-  "https://raw.githubusercontent.com/oven-sh/bun/${TAG}/LICENSE" \
+  "https://raw.githubusercontent.com/oven-sh/bun/${TAG}/LICENSE.md" \
   --output "${TOPDIR}/SOURCES/LICENSE"
+
 test -s "${TOPDIR}/SOURCES/LICENSE"
 
 # Generate the changelog from this packaging repository's actual Git history.
