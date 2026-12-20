@@ -92,7 +92,7 @@ test -s "${TOPDIR}/SOURCES/LICENSE"
 CHANGELOG_FILE="${WORK}/autochangelog.txt"
 (
   cd /work/packaging
-  rpmautospec generate-changelog
+  rpmautospec generate-changelog /work/packaging/bun.spec
 ) > "${CHANGELOG_FILE}"
 
 if [[ ! -s "${CHANGELOG_FILE}" ]]; then
