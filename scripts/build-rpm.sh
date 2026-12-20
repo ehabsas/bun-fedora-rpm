@@ -22,19 +22,8 @@ if [[ "${MAKE_SRPM}" != "true" && "${MAKE_SRPM}" != "false" ]]; then
   exit 2
 fi
 
-# Install the Fedora-native RPM toolchain and rpmautospec.
+# Install the Fedora-native RPM build dependencies.
 dnf -y install ca-certificates curl git jq unzip rpm-build coreutils findutils rpmautospec
-
-# The full Git checkout is required by rpmautospec to build the changelog.
-if [[ ! -d /work/.git ]]; then
-  echo "A complete Git checkout is required at /work (including .git)." >&2
-  exit 1
-fi
-
-# The container runs as root while the mounted Git checkout belongs to the runner.
-git config --global --add safe.directory /work
-
-
 
 TAG="bun-v${VERSION}"
 ASSET="bun-linux-${UPSTREAM_ARCH}.zip"
@@ -72,23 +61,62 @@ curl --fail --show-error --location --retry 3 \
 
 test -s "${TOPDIR}/SOURCES/LICENSE"
 
-# Generate the changelog from this packaging repository's actual Git history.
-# rpmautospec emits RPM-formatted entries; replace the placeholder in a build-only
-# copy of the SPEC so the resulting SRPM contains real changelog text.
+# Generate the RPM changelog from this packaging repository's Git history.
+# Normalize the historical SPEC path in a temporary clone; never rewrite /work.
+if [[ ! -e /work/.git || ! -f /work/bun.spec ]]; then
+  echo "Expected a Git checkout and bun.spec at /work." >&2
+  exit 1
+fi
+
+CHANGELOG_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bun-rpmautospec.XXXXXX")"
+trap 'rm -rf -- "${CHANGELOG_TMP}"' EXIT
+
+CHANGELOG_REPO="${CHANGELOG_TMP}/repo"
 CHANGELOG_FILE="${WORK}/autochangelog.txt"
+
+git -c safe.directory=/work clone --no-hardlinks --local /work "${CHANGELOG_REPO}"
+
+FILTER_BRANCH_SQUELCH_WARNING=1 git -C "${CHANGELOG_REPO}" filter-branch \
+  --force \
+  --tree-filter '
+    if [ -f packaging/bun.spec ]; then
+      if [ -e bun.spec ]; then
+        echo "Cannot normalize history: both packaging/bun.spec and bun.spec exist." >&2
+        exit 1
+      fi
+      mv packaging/bun.spec bun.spec
+    fi
+  ' -- --all
+
+if [[ ! -f "${CHANGELOG_REPO}/bun.spec" ]]; then
+  echo "The temporary Git history does not contain bun.spec." >&2
+  exit 1
+fi
+
 (
-  cd /work/packaging
-  rpmautospec generate-changelog /work/packaging/bun.spec
+  cd "${CHANGELOG_REPO}"
+  rpmautospec --no-pager generate-changelog "${CHANGELOG_REPO}/bun.spec"
 ) > "${CHANGELOG_FILE}"
 
 if [[ ! -s "${CHANGELOG_FILE}" ]]; then
-  echo "rpmautospec generated an empty changelog; refusing to create an empty SRPM." >&2
+  echo "rpmautospec generated an empty changelog." >&2
+  exit 1
+fi
+
+if grep -q 'Uncommitted changes' "${CHANGELOG_FILE}"; then
+  echo "Unexpected uncommitted changes in generated RPM changelog." >&2
+  exit 1
+fi
+
+if ! grep -qE '^\* ' "${CHANGELOG_FILE}"; then
+  echo "Generated RPM changelog contains no dated entries." >&2
   exit 1
 fi
 
 SPEC_FILE="${TOPDIR}/SPECS/bun.spec"
 
-cp /work/packaging/bun.spec "${SPEC_FILE}"
+# Use the current working-tree SPEC, not the historical temporary copy.
+cp /work/bun.spec "${SPEC_FILE}"
 
 python3 - "${SPEC_FILE}" "${CHANGELOG_FILE}" "${VERSION}" <<'PY'
 from pathlib import Path
@@ -101,6 +129,7 @@ version = sys.argv[3]
 
 spec = spec_path.read_text(encoding="utf-8")
 changelog = changelog_path.read_text(encoding="utf-8").strip()
+changelog = changelog.replace("%{bun_version}", version)
 
 version_pattern = r"(?m)^Version:\s+%\{bun_version\}\s*$"
 spec, version_count = re.subn(

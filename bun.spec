@@ -10,10 +10,11 @@
 
 Name:           bun
 Version:        %{bun_version}
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Fast JavaScript runtime, package manager, bundler and test runner
 License:        MIT
 URL:            https://bun.sh/
+Packager:       Ehab El-Gedawy <ehabsas@gmail.com>
 
 ExclusiveArch:  x86_64 aarch64
 Source0:        bun-linux-%{bun_upstream_arch}.zip
