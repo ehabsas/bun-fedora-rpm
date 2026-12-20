@@ -174,7 +174,6 @@ RPM_RELEASE_NUMBER="${RPM_RELEASE%.fc${FEDORA_VERSION}}"
 LATEST_CHANGELOG_NVR="$(
   awk '/^\* / { print $NF; exit }' "${SPEC_FILE}"
 )"
-CHANGELOG_RELEASE="${LATEST_CHANGELOG_NVR##*-}"
 
 if [[ "${ACTUAL_VERSION}" != "${VERSION}" ]]; then
   printf 'SPEC version mismatch.\nExpected: %s\nActual:   %s\n' \
@@ -182,12 +181,40 @@ if [[ "${ACTUAL_VERSION}" != "${VERSION}" ]]; then
   exit 1
 fi
 
-if [[ ! "${RPM_RELEASE_NUMBER}" =~ ^[0-9]+$ || \
-      "${CHANGELOG_RELEASE}" != "${RPM_RELEASE_NUMBER}" ]]; then
-  printf 'Release/changelog mismatch.\nRPM Release:       %s\nChangelog Release: %s\n' \
-    "${RPM_RELEASE}" "${CHANGELOG_RELEASE}" >&2
-  exit 1
-fi
+# rpmautospec may increment %autorelease for commits that do not create a
+# changelog entry (for example, merge commits). The latest changelog release
+# must therefore not be newer than the calculated RPM release; equality is
+# not required.
+python3 - "${VERSION}" "${RPM_RELEASE_NUMBER}" "${LATEST_CHANGELOG_NVR}" <<'PY'
+import re
+import sys
+
+version, rpm_release, changelog_nvr = sys.argv[1:]
+
+if not rpm_release.isdecimal():
+    raise SystemExit(f"Invalid RPM release number: {rpm_release!r}")
+
+match = re.fullmatch(re.escape(version) + r"-([0-9]+)", changelog_nvr)
+if not match:
+    raise SystemExit(
+        f"Invalid latest changelog NVR: {changelog_nvr!r}; "
+        f"expected {version}-<release>"
+    )
+
+changelog_release = int(match.group(1))
+rpm_release_number = int(rpm_release)
+
+if changelog_release > rpm_release_number:
+    raise SystemExit(
+        "Changelog release is newer than RPM release.\n"
+        f"RPM Release:       {rpm_release_number}\n"
+        f"Changelog Release: {changelog_release}"
+    )
+
+print(f"RPM Release:       {rpm_release_number}")
+print(f"Changelog Release: {changelog_release}")
+print("Release/changelog validation passed.")
+PY
 
 RPM_DEFINES=(
   --define "_topdir ${TOPDIR}"
