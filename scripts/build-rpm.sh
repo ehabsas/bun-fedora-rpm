@@ -34,12 +34,19 @@ fi
 # The container runs as root while the mounted Git checkout belongs to the runner.
 git config --global --add safe.directory /work
 
-# rpmautospec parses Version from the SPEC, which intentionally uses the
-# bun_version build macro. Define it for this ephemeral Fedora build container.
-install -d -m 0755 /etc/rpm/macros.d
-printf '%%bun_version %s\n' "${VERSION}" > /etc/rpm/macros.d/macros.bun-fedora-rpm
-if [[ "$(rpm --eval '%{bun_version}')" != "${VERSION}" ]]; then
-  echo "Failed to define the bun_version RPM macro for rpmautospec." >&2
+# Define the Bun version macro in RPM's supported system macro directory.
+RPM_MACRO_DIR="/usr/lib/rpm/macros.d"
+RPM_MACRO_FILE="${RPM_MACRO_DIR}/macros.bun-fedora-rpm"
+
+install -d -m 0755 "${RPM_MACRO_DIR}"
+printf '%%bun_version %s\n' "${VERSION}" > "${RPM_MACRO_FILE}"
+
+DEFINED_VERSION="$(rpm --eval '%{bun_version}')"
+
+if [[ "${DEFINED_VERSION}" != "${VERSION}" ]]; then
+  printf 'RPM macro verification failed.\nExpected: %s\nActual:   %s\n' \
+    "${VERSION}" "${DEFINED_VERSION}" >&2
+  rpm --showrc | grep -E 'Macro path|macros.d' >&2 || true
   exit 1
 fi
 
