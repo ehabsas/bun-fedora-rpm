@@ -24,7 +24,12 @@ fi
 
 # Install the Fedora-native RPM build dependencies.
 dnf -y install ca-certificates curl git jq unzip rpm-build coreutils findutils rpmautospec
-
+# Trust only the mounted packaging repository inside the build container.
+export GIT_CONFIG_COUNT=2
+export GIT_CONFIG_KEY_0=safe.directory
+export GIT_CONFIG_VALUE_0=/work
+export GIT_CONFIG_KEY_1=safe.directory
+export GIT_CONFIG_VALUE_1=/work/.git
 TAG="bun-v${VERSION}"
 ASSET="bun-linux-${UPSTREAM_ARCH}.zip"
 RELEASE_API="https://api.github.com/repos/oven-sh/bun/releases/tags/${TAG}"
@@ -74,7 +79,7 @@ trap 'rm -rf -- "${CHANGELOG_TMP}"' EXIT
 CHANGELOG_REPO="${CHANGELOG_TMP}/repo"
 CHANGELOG_FILE="${WORK}/autochangelog.txt"
 
-git -c safe.directory=/work clone --no-hardlinks --local /work "${CHANGELOG_REPO}"
+git clone --no-hardlinks --local /work "${CHANGELOG_REPO}"
 
 FILTER_BRANCH_SQUELCH_WARNING=1 git -C "${CHANGELOG_REPO}" filter-branch \
   --force \
