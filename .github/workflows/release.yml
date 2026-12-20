@@ -107,11 +107,13 @@ jobs:
           FEDORA_VERSION: ${{ matrix.fedora }}
           MAKE_SRPM: ${{ matrix.make_srpm }}
           PLATFORM: ${{ matrix.platform }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
           docker run --rm \
             --platform "${PLATFORM}" \
+            --env GITHUB_TOKEN \
             --volume "${GITHUB_WORKSPACE}:/work" \
             --workdir /work \
             "fedora:${FEDORA_VERSION}" \
