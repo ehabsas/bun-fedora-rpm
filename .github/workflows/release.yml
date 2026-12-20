@@ -198,14 +198,20 @@ jobs:
       - name: Submit SRPM to COPR
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
+          ARCH: ${{ matrix.arch }}
         shell: bash
         run: |
           set -Eeuo pipefail
           : "${COPR_PROJECT:?Missing COPR_PROJECT secret}"
-          mapfile -t SRPMS < <(find dist -maxdepth 1 -type f -name '*.src.rpm')
+          mapfile -t SRPMS < <(find dist -maxdepth 1 -type f -name '*.src.rpm' -print)
           if [[ "${#SRPMS[@]}" -ne 1 ]]; then
             printf 'Expected exactly one SRPM, found %s\n' "${#SRPMS[@]}" >&2
             ls -lah dist
             exit 1
           fi
-          copr-cli build "${COPR_PROJECT}" "${SRPMS[0]}"
+
+          # Submit each architecture SRPM only to its matching Fedora chroots.
+          copr-cli build \
+            --chroot "fedora-44-${ARCH}" \
+            --chroot "fedora-45-${ARCH}" \
+            "${COPR_PROJECT}" "${SRPMS[0]}"

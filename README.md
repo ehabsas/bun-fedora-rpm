@@ -45,7 +45,7 @@ Configure these GitHub Actions repository secrets:
 | `COPR_LOGIN` | COPR API login |
 | `COPR_TOKEN` | COPR API token |
 | `COPR_USERNAME` | COPR owner / username |
-| `COPR_PROJECT` | COPR project name (without owner/) |
+| `COPR_PROJECT` | Full COPR project reference, including owner (for example `ehabsas/bun`) |
 
 Never commit the COPR token. The workflow writes it to a temporary configuration file with restrictive permissions.
 
