@@ -3,3 +3,4 @@ dist/
 *.rpm
 *.src.rpm
 __pycache__/
+*.zip

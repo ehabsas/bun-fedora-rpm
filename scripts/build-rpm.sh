@@ -34,21 +34,7 @@ fi
 # The container runs as root while the mounted Git checkout belongs to the runner.
 git config --global --add safe.directory /work
 
-# Define the Bun version macro in RPM's supported system macro directory.
-RPM_MACRO_DIR="/usr/lib/rpm/macros.d"
-RPM_MACRO_FILE="${RPM_MACRO_DIR}/macros.bun-fedora-rpm"
 
-install -d -m 0755 "${RPM_MACRO_DIR}"
-printf '%%bun_version %s\n' "${VERSION}" > "${RPM_MACRO_FILE}"
-
-DEFINED_VERSION="$(rpm --eval '%{bun_version}')"
-
-if [[ "${DEFINED_VERSION}" != "${VERSION}" ]]; then
-  printf 'RPM macro verification failed.\nExpected: %s\nActual:   %s\n' \
-    "${VERSION}" "${DEFINED_VERSION}" >&2
-  rpm --showrc | grep -E 'Macro path|macros.d' >&2 || true
-  exit 1
-fi
 
 TAG="bun-v${VERSION}"
 ASSET="bun-linux-${UPSTREAM_ARCH}.zip"
@@ -101,26 +87,58 @@ if [[ ! -s "${CHANGELOG_FILE}" ]]; then
 fi
 
 SPEC_FILE="${TOPDIR}/SPECS/bun.spec"
+
 cp /work/packaging/bun.spec "${SPEC_FILE}"
-python3 - "${SPEC_FILE}" "${CHANGELOG_FILE}" <<'PY'
+
+python3 - "${SPEC_FILE}" "${CHANGELOG_FILE}" "${VERSION}" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 spec_path = Path(sys.argv[1])
 changelog_path = Path(sys.argv[2])
+version = sys.argv[3]
+
 spec = spec_path.read_text(encoding="utf-8")
 changelog = changelog_path.read_text(encoding="utf-8").strip()
+
+version_pattern = r"(?m)^Version:\s+%\{bun_version\}\s*$"
+spec, version_count = re.subn(
+    version_pattern,
+    f"Version:        {version}",
+    spec,
+)
+
+if version_count != 1:
+    raise SystemExit(
+        f"Expected exactly one bun_version Version field, found {version_count}"
+    )
+
 placeholder = "%autochangelog"
+
 if spec.count(placeholder) != 1:
     raise SystemExit("Expected exactly one %autochangelog placeholder in SPEC")
+
 if not changelog:
     raise SystemExit("Generated changelog is empty")
-spec_path.write_text(spec.replace(placeholder, changelog), encoding="utf-8")
+
+spec = spec.replace(placeholder, changelog)
+
+spec_path.write_text(spec, encoding="utf-8")
 PY
+
+grep -E '^(Name|Version|Release):' "${SPEC_FILE}"
+
+ACTUAL_VERSION="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{VERSION}\n' | head -n 1)"
+
+if [[ "${ACTUAL_VERSION}" != "${VERSION}" ]]; then
+  printf 'SPEC version mismatch.\nExpected: %s\nActual:   %s\n' \
+    "${VERSION}" "${ACTUAL_VERSION}" >&2
+  exit 1
+fi
 
 RPM_DEFINES=(
   --define "_topdir ${TOPDIR}"
-  --define "bun_version ${VERSION}"
 )
 
 echo "Building Fedora ${FEDORA_VERSION} ${ARCH} RPM from official binary archive"
@@ -135,7 +153,7 @@ fi
 cp "${RPMS[0]}" /work/dist/
 
 if [[ "${MAKE_SRPM}" == "true" ]]; then
-  echo "Building architecture-specific SRPM for COPR"
+  echo "Building source RPM for COPR"
   rpmbuild -bs "${RPM_DEFINES[@]}" "${SPEC_FILE}"
   mapfile -t SRPMS < <(find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -name 'bun-*.src.rpm')
   if [[ "${#SRPMS[@]}" -ne 1 ]]; then
