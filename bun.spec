@@ -10,7 +10,7 @@
 
 Name:           bun
 Version:        %{bun_version}
-Release:        2%{?dist}
+Release:        %autorelease
 Summary:        Fast JavaScript runtime, package manager, bundler and test runner
 License:        MIT
 URL:            https://bun.sh/
