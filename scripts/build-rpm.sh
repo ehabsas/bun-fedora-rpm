@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+VERSION="${1:?Usage: build-rpm.sh VERSION ARCH FEDORA_VERSION MAKE_SRPM}"
+ARCH="${2:?Missing target architecture}"
+FEDORA_VERSION="${3:?Missing Fedora version}"
+MAKE_SRPM="${4:-false}"
+
+case "${ARCH}" in
+  x86_64) UPSTREAM_ARCH="x64" ;;
+  aarch64) UPSTREAM_ARCH="aarch64" ;;
+  *) echo "Unsupported architecture: ${ARCH}" >&2; exit 2 ;;
+esac
+
+case "${FEDORA_VERSION}" in
+  44|45) ;;
+  *) echo "Unsupported Fedora version: ${FEDORA_VERSION}" >&2; exit 2 ;;
+esac
+
+if [[ "${MAKE_SRPM}" != "true" && "${MAKE_SRPM}" != "false" ]]; then
+  echo "MAKE_SRPM must be true or false" >&2
+  exit 2
+fi
+
+# The full Git checkout is required by rpmautospec to build the changelog.
+if [[ ! -d /work/.git ]]; then
+  echo "A complete Git checkout is required at /work (including .git)." >&2
+  exit 1
+fi
+# The container runs as root while the mounted Git checkout belongs to the runner.
+git config --global --add safe.directory /work
+
+# Install the Fedora-native RPM toolchain and rpmautospec.
+dnf -y install ca-certificates curl git jq unzip rpm-build coreutils findutils rpmautospec
+
+# rpmautospec parses Version from the SPEC, which intentionally uses the
+# bun_version build macro. Define it for this ephemeral Fedora build container.
+install -d -m 0755 /etc/rpm/macros.d
+printf '%%bun_version %s\n' "${VERSION}" > /etc/rpm/macros.d/macros.bun-fedora-rpm
+if [[ "$(rpm --eval '%{bun_version}')" != "${VERSION}" ]]; then
+  echo "Failed to define the bun_version RPM macro for rpmautospec." >&2
+  exit 1
+fi
+
+TAG="bun-v${VERSION}"
+ASSET="bun-linux-${UPSTREAM_ARCH}.zip"
+RELEASE_API="https://api.github.com/repos/oven-sh/bun/releases/tags/${TAG}"
+ASSET_URL="https://github.com/oven-sh/bun/releases/download/${TAG}/${ASSET}"
+
+WORK="/work/.rpm-build/${FEDORA_VERSION}/${ARCH}"
+TOPDIR="${WORK}/rpmbuild"
+mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+mkdir -p /work/dist
+
+printf 'Fetching upstream release metadata: %s\n' "${TAG}"
+RELEASE_JSON="$(curl --fail --silent --show-error --location --retry 3 "${RELEASE_API}")"
+
+EXPECTED_DIGEST="$(
+  jq -r --arg asset "${ASSET}" \
+    '.assets[] | select(.name == $asset) | .digest // empty' \
+    <<< "${RELEASE_JSON}" | head -n1
+)"
+
+if [[ ! "${EXPECTED_DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+  echo "GitHub release API did not provide a valid SHA-256 digest for ${ASSET}" >&2
+  exit 1
+fi
+
+curl --fail --show-error --location --retry 3 \
+  "${ASSET_URL}" --output "${TOPDIR}/SOURCES/${ASSET}"
+printf '%s  %s\n' "${EXPECTED_DIGEST#sha256:}" \
+  "${TOPDIR}/SOURCES/${ASSET}" | sha256sum --check -
+
+# License from the exact upstream release tag.
+curl --fail --show-error --location --retry 3 \
+  "https://raw.githubusercontent.com/oven-sh/bun/${TAG}/LICENSE" \
+  --output "${TOPDIR}/SOURCES/LICENSE"
+test -s "${TOPDIR}/SOURCES/LICENSE"
+
+# Generate the changelog from this packaging repository's actual Git history.
+# rpmautospec emits RPM-formatted entries; replace the placeholder in a build-only
+# copy of the SPEC so the resulting SRPM contains real changelog text.
+CHANGELOG_FILE="${WORK}/autochangelog.txt"
+(
+  cd /work/packaging
+  rpmautospec generate-changelog
+) > "${CHANGELOG_FILE}"
+
+if [[ ! -s "${CHANGELOG_FILE}" ]]; then
+  echo "rpmautospec generated an empty changelog; refusing to create an empty SRPM." >&2
+  exit 1
+fi
+
+SPEC_FILE="${TOPDIR}/SPECS/bun.spec"
+cp /work/packaging/bun.spec "${SPEC_FILE}"
+python3 - "${SPEC_FILE}" "${CHANGELOG_FILE}" <<'PY'
+from pathlib import Path
+import sys
+
+spec_path = Path(sys.argv[1])
+changelog_path = Path(sys.argv[2])
+spec = spec_path.read_text(encoding="utf-8")
+changelog = changelog_path.read_text(encoding="utf-8").strip()
+placeholder = "%autochangelog"
+if spec.count(placeholder) != 1:
+    raise SystemExit("Expected exactly one %autochangelog placeholder in SPEC")
+if not changelog:
+    raise SystemExit("Generated changelog is empty")
+spec_path.write_text(spec.replace(placeholder, changelog), encoding="utf-8")
+PY
+
+RPM_DEFINES=(
+  --define "_topdir ${TOPDIR}"
+  --define "bun_version ${VERSION}"
+)
+
+echo "Building Fedora ${FEDORA_VERSION} ${ARCH} RPM from official binary archive"
+rpmbuild -bb "${RPM_DEFINES[@]}" "${SPEC_FILE}"
+
+mapfile -t RPMS < <(find "${TOPDIR}/RPMS/${ARCH}" -maxdepth 1 -type f -name 'bun-*.rpm')
+if [[ "${#RPMS[@]}" -ne 1 ]]; then
+  echo "Expected one binary RPM, found ${#RPMS[@]}" >&2
+  find "${TOPDIR}/RPMS" -maxdepth 3 -type f -print
+  exit 1
+fi
+cp "${RPMS[0]}" /work/dist/
+
+if [[ "${MAKE_SRPM}" == "true" ]]; then
+  echo "Building architecture-specific SRPM for COPR"
+  rpmbuild -bs "${RPM_DEFINES[@]}" "${SPEC_FILE}"
+  mapfile -t SRPMS < <(find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -name 'bun-*.src.rpm')
+  if [[ "${#SRPMS[@]}" -ne 1 ]]; then
+    echo "Expected one source RPM, found ${#SRPMS[@]}" >&2
+    find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -print
+    exit 1
+  fi
+  cp "${SRPMS[0]}" /work/dist/
+
+  # Verify that the source RPM contains expanded changelog entries, not the macro.
+  rpm -qp --changelog "${SRPMS[0]}" > "${WORK}/srpm-changelog.txt"
+  if ! grep -qE '^\* ' "${WORK}/srpm-changelog.txt"; then
+    echo "SRPM changelog verification failed: no dated changelog entries found." >&2
+    exit 1
+  fi
+  if grep -q '%autochangelog' "${WORK}/srpm-changelog.txt"; then
+    echo "SRPM changelog verification failed: unresolved %autochangelog remains." >&2
+    exit 1
+  fi
+  cp "${WORK}/srpm-changelog.txt" "/work/dist/changelog-${FEDORA_VERSION}-${ARCH}.txt"
+fi
+
+(
+  cd /work/dist
+  sha256sum "$(basename "${RPMS[0]}")" > "SHA256-${FEDORA_VERSION}-${ARCH}.txt"
+  {
+    printf 'Bun version: %s\n' "${VERSION}"
+    printf 'Upstream tag: %s\n' "${TAG}"
+    printf 'Fedora build environment: %s\n' "${FEDORA_VERSION}"
+    printf 'Architecture: %s\n' "${ARCH}"
+    printf 'Upstream binary archive: %s\n' "${ASSET}"
+    printf 'Upstream SHA256: %s\n' "${EXPECTED_DIGEST#sha256:}"
+    printf 'Build method: rpmbuild; upstream binary repackaging; no bun build\n'
+    printf 'Changelog: rpmautospec generated from packaging Git history\n'
+  } > "metadata-${FEDORA_VERSION}-${ARCH}.txt"
+)

@@ -1,0 +1,5 @@
+.rpm-build/
+dist/
+*.rpm
+*.src.rpm
+__pycache__/

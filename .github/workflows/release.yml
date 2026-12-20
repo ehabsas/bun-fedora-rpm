@@ -1,0 +1,211 @@
+name: Build and publish Bun RPM
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bun version to build (for example 1.4.4); empty = latest upstream release"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bun-rpm-release
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    name: Resolve upstream version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - name: Resolve latest release or manual version
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION#v}"
+            TAG="bun-v${VERSION}"
+          else
+            RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/oven-sh/bun/releases/latest)"
+            TAG="$(jq -r '.tag_name' <<< "${RELEASE_JSON}")"
+            VERSION="${TAG#bun-v}"
+            VERSION="${VERSION#v}"
+          fi
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid or unsupported version: ${VERSION}" >&2
+            exit 1
+          fi
+          SHOULD_BUILD=true
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            SHOULD_BUILD=false
+            echo "Release ${TAG} already exists; skipping duplicate build."
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "should_build=${SHOULD_BUILD}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Fedora ${{ matrix.fedora }} / ${{ matrix.arch }}
+    needs: resolve-version
+    if: needs.resolve-version.outputs.should_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fedora: "44"
+            arch: x86_64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            make_srpm: "true"
+          - fedora: "45"
+            arch: x86_64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            make_srpm: "false"
+          - fedora: "44"
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            make_srpm: "true"
+          - fedora: "45"
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            make_srpm: "false"
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout packaging repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build RPM and (Fedora 44 only) SRPM
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          FEDORA_VERSION: ${{ matrix.fedora }}
+          MAKE_SRPM: ${{ matrix.make_srpm }}
+          PLATFORM: ${{ matrix.platform }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker run --rm \
+            --platform "${PLATFORM}" \
+            --volume "${GITHUB_WORKSPACE}:/work" \
+            --workdir /work \
+            "fedora:${FEDORA_VERSION}" \
+            bash scripts/build-rpm.sh "${VERSION}" "${ARCH}" "${FEDORA_VERSION}" "${MAKE_SRPM}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-build-${{ matrix.fedora }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-github-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build]
+    if: needs.resolve-version.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bun-build-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare release checksums
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd release-assets
+          sha256sum ./*.rpm > SHA256SUMS
+          printf 'Bun version: %s\n' "${VERSION}" > build-metadata.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
+          name: Bun ${{ needs.resolve-version.outputs.version }} - Fedora RPMs
+          generate_release_notes: true
+          files: release-assets/*
+
+  publish-copr:
+    name: Submit ${{ matrix.arch }} SRPM to COPR
+    needs: [resolve-version, build]
+    if: needs.resolve-version.outputs.should_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+          - arch: aarch64
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Fedora 44 SRPM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-44-${{ matrix.arch }}
+          path: dist
+
+      - name: Install COPR client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-pip
+          python3 -m pip install --user --break-system-packages copr-cli
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      - name: Configure COPR credentials
+        env:
+          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${COPR_LOGIN:?Missing COPR_LOGIN secret}"
+          : "${COPR_TOKEN:?Missing COPR_TOKEN secret}"
+          : "${COPR_USERNAME:?Missing COPR_USERNAME secret}"
+          mkdir -p "${HOME}/.config"
+          umask 077
+          cat > "${HOME}/.config/copr" <<EOF2
+          [copr-cli]
+          login = ${COPR_LOGIN}
+          username = ${COPR_USERNAME}
+          token = ${COPR_TOKEN}
+          copr_url = https://copr.fedorainfracloud.org
+          EOF2
+
+      - name: Submit SRPM to COPR
+        env:
+          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${COPR_PROJECT:?Missing COPR_PROJECT secret}"
+          mapfile -t SRPMS < <(find dist -maxdepth 1 -type f -name '*.src.rpm')
+          if [[ "${#SRPMS[@]}" -ne 1 ]]; then
+            printf 'Expected exactly one SRPM, found %s\n' "${#SRPMS[@]}" >&2
+            ls -lah dist
+            exit 1
+          fi
+          copr-cli build "${COPR_PROJECT}" "${SRPMS[0]}"
