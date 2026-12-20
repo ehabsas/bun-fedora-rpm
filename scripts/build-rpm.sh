@@ -41,7 +41,23 @@ mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 mkdir -p /work/dist
 
 printf 'Fetching upstream release metadata: %s\n' "${TAG}"
-RELEASE_JSON="$(curl --fail --silent --show-error --location --retry 3 "${RELEASE_API}")"
+API_CURL_ARGS=(
+  --fail
+  --silent
+  --show-error
+  --location
+  --retry 3
+  --header "Accept: application/vnd.github+json"
+  --header "X-GitHub-Api-Version: 2022-11-28"
+)
+
+# Use the workflow token when available to avoid GitHub's much lower
+# unauthenticated API rate limit. Local builds may still run without a token.
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  API_CURL_ARGS+=(--header "Authorization: Bearer ${GITHUB_TOKEN}")
+fi
+
+RELEASE_JSON="$(curl "${API_CURL_ARGS[@]}" "${RELEASE_API}")"
 
 EXPECTED_DIGEST="$(
   jq -r --arg asset "${ASSET}" \
