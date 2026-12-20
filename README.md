@@ -49,6 +49,29 @@ Configure these GitHub Actions repository secrets:
 
 Never commit the COPR token. The workflow writes it to a temporary configuration file with restrictive permissions.
 
+## Install from COPR
+
+Enable the official `ehabsas/bun` COPR repository and install Bun:
+
+```bash
+sudo dnf copr enable ehabsas/bun
+sudo dnf install bun
+```
+
+To refresh and upgrade Bun later:
+
+```bash
+sudo dnf upgrade --refresh bun
+```
+
+To remove Bun:
+
+```bash
+sudo dnf remove bun
+```
+
+COPR project: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
+
 ## Local build script
 
 Run from the repository root in a Fedora 44 or 45 environment with Git access to the full checkout:
