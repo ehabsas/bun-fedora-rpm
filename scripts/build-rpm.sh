@@ -22,16 +22,17 @@ if [[ "${MAKE_SRPM}" != "true" && "${MAKE_SRPM}" != "false" ]]; then
   exit 2
 fi
 
+# Install the Fedora-native RPM toolchain and rpmautospec.
+dnf -y install ca-certificates curl git jq unzip rpm-build coreutils findutils rpmautospec
+
 # The full Git checkout is required by rpmautospec to build the changelog.
 if [[ ! -d /work/.git ]]; then
   echo "A complete Git checkout is required at /work (including .git)." >&2
   exit 1
 fi
+
 # The container runs as root while the mounted Git checkout belongs to the runner.
 git config --global --add safe.directory /work
-
-# Install the Fedora-native RPM toolchain and rpmautospec.
-dnf -y install ca-certificates curl git jq unzip rpm-build coreutils findutils rpmautospec
 
 # rpmautospec parses Version from the SPEC, which intentionally uses the
 # bun_version build macro. Define it for this ephemeral Fedora build container.
