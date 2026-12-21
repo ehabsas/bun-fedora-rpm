@@ -67,7 +67,12 @@ def main() -> int:
     for path in release_files:
         release_version = path.stem
         release_date, notes = read_release(path)
-        releases.append((release_version, release_date, notes))
+        if release_date is None:
+            raise SystemExit(
+                f"{path} must start with Upstream-Release-Date: YYYY-MM-DD."
+            )
+        if version_key(release_version) <= version_key(args.version):
+            releases.append((release_version, release_date, notes))
 
     if not any(item[0] == args.version for item in releases):
         release_date = args.release_date or dt.datetime.now(dt.timezone.utc).date()
