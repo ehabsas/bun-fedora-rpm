@@ -310,6 +310,15 @@ jobs:
           test -s "${X86_SRPM}"
           test -s "${ARM_SRPM}"
 
+          X86_ID=""
+          cancel_partial_submission() {
+            if [[ -n "${X86_ID}" ]]; then
+              echo "Canceling x86_64 COPR build ${X86_ID} because the second submission failed."
+              copr-cli cancel "${X86_ID}" || true
+            fi
+          }
+          trap cancel_partial_submission ERR
+
           X86_OUTPUT="$(copr-cli build --nowait \
             --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 \
             "${COPR_PROJECT}" "${X86_SRPM}")"
@@ -329,6 +338,7 @@ jobs:
             echo "Could not parse aarch64 COPR build ID" >&2
             exit 1
           }
+          trap - ERR
 
           echo "x86_build_id=${X86_ID}" >> "${GITHUB_OUTPUT}"
           echo "arm_build_id=${ARM_ID}" >> "${GITHUB_OUTPUT}"
