@@ -341,19 +341,35 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Poll COPR to terminal states and verify every RPM result
+      - name: Install metadata decompression support
+        run: python3 -m pip install --user zstandard
+
+      - name: Poll COPR to terminal states and verify public RPM publication
         env:
           X86_BUILD_ID: ${{ needs.submit-copr.outputs.x86_build_id }}
           ARM_BUILD_ID: ${{ needs.submit-copr.outputs.arm_build_id }}
           VERSION: ${{ needs.resolve.outputs.version }}
+          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
+          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+        shell: bash
         run: |
           set -Eeuo pipefail
+          if [[ "${COPR_PROJECT}" == */* ]]; then
+            COPR_OWNER="${COPR_PROJECT%%/*}"
+            COPR_PROJECT_NAME="${COPR_PROJECT#*/}"
+          else
+            COPR_OWNER="${COPR_USERNAME}"
+            COPR_PROJECT_NAME="${COPR_PROJECT}"
+          fi
           python3 scripts/wait-for-copr-builds.py \
             --x86-build "${X86_BUILD_ID}" \
             --arm-build "${ARM_BUILD_ID}" \
             --version "${VERSION}" \
+            --copr-owner "${COPR_OWNER}" \
+            --copr-project "${COPR_PROJECT_NAME}" \
             --timeout 14400 \
-            --interval 30
+            --interval 30 \
+            --publish-timeout 1200
 
   publish:
     name: Publish verified release assets and commit SPEC
