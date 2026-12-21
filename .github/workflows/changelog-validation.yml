@@ -5,9 +5,8 @@ on:
     paths:
       - "bun.spec"
       - "scripts/**"
-      - "packaging/changelogs/**"
       - "tests/**"
-      - ".github/workflows/changelog-validation.yml"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
@@ -26,5 +25,5 @@ jobs:
       - name: Validate Python syntax
         run: python3 -m py_compile scripts/generate-rpm-changelog.py tests/test_generate_rpm_changelog.py
 
-      - name: Test RPM changelog generation
+      - name: Test GitHub changelog generation
         run: python3 -m unittest discover -s tests -v
