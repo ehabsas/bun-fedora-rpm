@@ -10,7 +10,7 @@
 
 Name:           bun
 Version:        %{bun_version}
-Release:        %autorelease
+Release:        1%{?dist}
 Summary:        Fast JavaScript runtime, package manager, bundler and test runner
 License:        MIT
 URL:            https://bun.sh/
@@ -49,4 +49,4 @@ test "$("%{buildroot}%{_bindir}/bun" --version)" = "%{version}"
 %license %{_licensedir}/%{name}/LICENSE
 
 %changelog
-%autochangelog
+# Generated at build time from packaging/changelogs/*.txt.
