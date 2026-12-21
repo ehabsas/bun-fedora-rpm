@@ -13,18 +13,20 @@ COPR project: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
 ## Fully automated release pipeline
 
-A single **Build and publish Bun RPM** workflow runs the complete release process. It is scheduled every six hours and can also be started manually with an optional Bun version.
+A single **Build and publish Bun RPM** workflow runs the local build and GitHub Release stages. COPR publication is a separate reusable workflow and can be retried independently.
 
-1. Resolve the latest stable release from the official upstream GitHub Releases API (or use the manually selected version).
-2. Generate the RPM changelog from the actual upstream GitHub release and complete commit history. The generator fails closed if it cannot prove the full commit range or find meaningful user-facing changes.
-3. Validate the generated SPEC and changelog, then use that exact SPEC as the input for all build jobs.
+1. Resolve the latest stable upstream release from GitHub (or use the manually selected version).
+2. If the GitHub Release tag already exists, skip the build entirely. Existing releases are never rebuilt implicitly; use the explicit **force** option only when a rebuild is intended.
+3. Generate the RPM changelog from the actual upstream GitHub release and complete commit history, then validate the SPEC and changelog.
 4. Build Fedora 44 and 45 RPMs for x86_64 and aarch64. Fedora 44 jobs also produce architecture-specific SRPMs.
-5. Submit the x86_64 and aarch64 SRPMs to COPR for their matching Fedora 44/45 chroots.
-6. Poll all four COPR chroots until each reaches a terminal state. Any failed, canceled, skipped, or timed-out chroot fails the workflow. A successful state is not enough: the workflow also verifies that each expected Bun RPM is recorded by COPR and its result URL is downloadable.
-7. Only after all four COPR results pass, publish the RPMs, SRPMs, generated SPEC, changelog, metadata, and SHA256 checksums as assets of the GitHub Release.
-8. Commit the generated `bun.spec` and its changelog to `main` after the release assets have been published successfully.
+5. Verify all expected local RPM/SRPM files, generate SHA256 checksums, and publish the GitHub Release immediately. COPR status does not gate GitHub publication.
+6. Commit the generated `bun.spec` to `main`.
+7. Only after GitHub publication succeeds, invoke **Publish Bun release to COPR**. It downloads the SRPMs from the GitHub Release, submits both architectures, monitors all four chroots, and verifies public repository metadata and RPM downloads.
 
-There is no changelog PR or manual merge gate. The release workflow does not publish partial GitHub Releases when a local build or COPR chroot fails. The same workflow can be rerun manually; completed releases with all expected assets and the matching committed SPEC are skipped unless **force** is selected.
+If COPR fails, the GitHub Release and its assets remain published. Retry COPR only by running **Actions → Publish Bun release to COPR → Run workflow** with the existing version. This retry downloads the already-published SRPMs; it does not rebuild Bun or recreate the GitHub Release.
+
+A release that already exists is not rebuilt automatically, even if a previous COPR attempt failed. A missing SRPM in an existing release is reported as an error instead of silently starting another build.
+
 
 ## Build model
 
