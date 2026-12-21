@@ -1,0 +1,30 @@
+name: Validate RPM changelog
+
+on:
+  pull_request:
+    paths:
+      - "bun.spec"
+      - "scripts/**"
+      - "packaging/changelogs/**"
+      - "tests/**"
+      - ".github/workflows/changelog-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate shell syntax
+        run: bash -n scripts/build-rpm.sh
+
+      - name: Validate Python syntax
+        run: python3 -m py_compile scripts/generate-rpm-changelog.py tests/test_generate_rpm_changelog.py
+
+      - name: Test RPM changelog generation
+        run: python3 -m unittest discover -s tests -v
