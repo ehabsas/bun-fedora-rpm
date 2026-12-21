@@ -95,10 +95,8 @@ jobs:
             make_srpm: "false"
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout packaging repository with full history
+      - name: Checkout packaging repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Build RPM and (Fedora 44 only) SRPM
         env:
