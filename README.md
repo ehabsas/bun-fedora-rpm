@@ -12,7 +12,7 @@ The build produces binary RPMs for Fedora 44 and 45. Fedora 44 jobs additionally
 
 The committed SPEC uses a fixed Fedora RPM release and a build-time generated `%changelog`. The generator reads upstream release notes from `packaging/changelogs/VERSION.txt`, sorts all releases newest-first, and preserves the source text and ordering. It adds an RPM entry for Ehab El-Gedawy (<ehabsas@gmail.com>) for each packaged Bun release.
 
-Each upstream notes file may start with `Upstream-Release-Date: YYYY-MM-DD`, followed by a blank line and the complete upstream release notes. The date metadata is used for the RPM changelog header and is not copied into the notes. If a release notes file is absent, the generator emits an explicit missing-summary entry rather than silently omitting that release.
+Each upstream notes file must start with `Upstream-Release-Date: YYYY-MM-DD`, followed by a blank line and the complete upstream release notes. The date metadata is used for the RPM changelog header and is not copied into the notes. The current release date is read from the official GitHub release metadata. If a release notes file is absent, the generator emits an explicit missing-summary entry with the official Bun release-notes URL rather than silently omitting that release.
 
 The build-time generator has no dependency on Git history or rpmautospec. The SRPM changelog is verified with `rpm -qp --changelog` before artifacts are published.
 
@@ -69,7 +69,7 @@ COPR project: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
 ## Local build script
 
-Run from the repository root in a Fedora 44 or 45 environment with Git access to the full checkout:
+Run from the repository root in a Fedora 44 or 45 environment:
 
 ```bash
 bash scripts/build-rpm.sh 1.4.4 x86_64 44 true
@@ -79,7 +79,7 @@ Arguments are `VERSION ARCH FEDORA_VERSION MAKE_SRPM`. Set `MAKE_SRPM` to `true`
 
 ## Important notes
 
-- The build script expects the repository checkout, including `.git`, to be mounted at `/work`.
+- The build script expects the repository checkout to be mounted at `/work`; Git history is not required.
 - The upstream release API must expose a SHA-256 digest for the selected binary archive; the script verifies it before packaging.
 - The initial COPR build should be reviewed before broad distribution.
 - RPM signing is not configured by this project.
