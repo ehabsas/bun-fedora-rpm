@@ -46,6 +46,16 @@ def get_chroot(build_id: int, chroot: str):
     return payload.get("build_chroot", payload)
 
 
+def chroot_status(state: dict) -> str:
+    """Return COPR's chroot state; the API field is named 'state', not 'status'."""
+    value = state.get("state") or state.get("status")
+    return str(value or "").strip().lower()
+
+
+def is_terminal(status: str) -> bool:
+    return status in TERMINAL
+
+
 def get_packages(build_id: int, chroot: str):
     query = urllib.parse.urlencode({"build_id": build_id, "chrootname": chroot})
     payload = get_json(f"/build-chroot/built-packages?{query}")
@@ -131,7 +141,7 @@ def main() -> int:
         all_terminal = True
         for build_id, chroot, _ in targets:
             state = get_chroot(build_id, chroot)
-            status = str(state.get("status", "")).lower()
+            status = chroot_status(state)
             if not status:
                 raise RuntimeError(
                     f"COPR returned no status for build {build_id}, chroot {chroot}: "
@@ -140,7 +150,7 @@ def main() -> int:
             if last_status.get(chroot) != status:
                 print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
                 last_status[chroot] = status
-            if status not in TERMINAL:
+            if not is_terminal(status)
                 all_terminal = False
 
         if all_terminal:
@@ -149,7 +159,7 @@ def main() -> int:
             pending = [
                 f"{chroot}={last_status.get(chroot, 'unknown')}"
                 for _, chroot, _ in targets
-                if last_status.get(chroot) not in TERMINAL
+                if not is_terminal(last_status.get(chroot, ""))
             ]
             raise RuntimeError(
                 f"Timed out after {args.timeout}s waiting for COPR: {', '.join(pending)}"
