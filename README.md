@@ -2,6 +2,15 @@
 
 Automated Fedora RPM packaging for [Bun](https://github.com/oven-sh/bun), targeting Fedora 44/45 and x86_64/aarch64.
 
+## Install from COPR
+
+```bash
+sudo dnf copr enable ehabsas/bun
+sudo dnf install bun
+```
+
+COPR project: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
+
 ## Build model
 
 This project packages the official prebuilt Bun Linux archive with Fedora's native `rpmbuild`. Bun is not compiled from source. Fedora 44 and 45 binary RPMs are built for x86_64 and aarch64; Fedora 44 jobs also produce architecture-specific SRPMs for COPR.
@@ -37,15 +46,6 @@ Enable these chroots where available:
 - `fedora-45-aarch64`
 
 Configure repository secrets: `COPR_LOGIN`, `COPR_TOKEN`, `COPR_USERNAME`, and `COPR_PROJECT`. Never commit COPR credentials.
-
-## Install from COPR
-
-```bash
-sudo dnf copr enable ehabsas/bun
-sudo dnf install bun
-```
-
-COPR project: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
 ## Local build
 
