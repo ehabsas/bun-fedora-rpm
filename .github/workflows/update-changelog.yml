@@ -1,0 +1,82 @@
+name: Update Bun RPM changelog from upstream GitHub
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bun release version (empty = latest stable GitHub release)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bun-rpm-changelog-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out packaging repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Resolve upstream Bun release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            TAG="$(gh api repos/oven-sh/bun/releases/latest --jq '.tag_name')"
+            VERSION="${TAG#bun-v}"
+            VERSION="${VERSION#v}"
+          fi
+          [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid Bun version: ${VERSION}" >&2
+            exit 1
+          }
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Generate changelog from GitHub release and complete commit range
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/generate-rpm-changelog.py \
+            --version "${VERSION}" \
+            --spec bun.spec \
+            --output bun.spec.updated \
+            --token "${GITHUB_TOKEN}"
+          mv bun.spec.updated bun.spec
+
+      - name: Open or update changelog pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ github.token }}
+          branch: automation/upstream-bun-rpm-changelog
+          delete-branch: false
+          commit-message: "Update Bun RPM changelog for ${{ steps.release.outputs.version }}"
+          title: "Update Bun RPM changelog for ${{ steps.release.outputs.version }}"
+          body: |
+            Automatically generated from the official `oven-sh/bun` GitHub release metadata and the complete commit range from the previous stable release.
+
+            The generator scans the GitHub commits API until the compare merge base is reached. It fails rather than publishing an incomplete or empty changelog. Existing RPM changelog entries are preserved.
+          add-paths: |
+            bun.spec
