@@ -4,82 +4,61 @@ Automated Fedora RPM packaging for [Bun](https://github.com/oven-sh/bun), target
 
 ## Build model
 
-This project downloads the official prebuilt Bun Linux archive for the target architecture and packages it with Fedora's native `rpmbuild`. **Bun is not compiled from source and `bun build` is not used.**
+This project packages the official prebuilt Bun Linux archive with Fedora's native `rpmbuild`. Bun is not compiled from source. Fedora 44 and 45 binary RPMs are built for x86_64 and aarch64; Fedora 44 jobs also produce architecture-specific SRPMs for COPR.
 
-The build produces binary RPMs for Fedora 44 and 45. Fedora 44 jobs additionally produce architecture-specific SRPMs for COPR submission. The SRPM contains the official upstream binary archive and license as sources, and COPR performs the Fedora RPM packaging step.
+## Upstream-derived RPM changelog
 
-## Automatic changelog
+The RPM `%changelog` is generated from GitHub itself, not hand-maintained release-note files:
 
-The committed SPEC uses a fixed Fedora RPM release and a build-time generated `%changelog`. The generator reads upstream release notes from `packaging/changelogs/VERSION.txt`, sorts all releases newest-first, and preserves the source text and ordering. It adds an RPM entry for Ehab El-Gedawy (<ehabsas@gmail.com>) for each packaged Bun release.
+1. GitHub Releases API identifies the selected stable release, its publication date, and the previous stable release.
+2. GitHub Compare API establishes the exact merge base for the two release tags.
+3. The GitHub Commits API is paginated from the new release tag back to that merge base. The generator fails if it cannot reach the merge base, so a partial history is never presented as complete.
+4. Commit subjects are filtered conservatively to omit obvious test, CI, documentation, formatting, refactoring, and internal-only work. Remaining user-facing changes are grouped into features/improvements, bug fixes, and performance.
+5. The new dated RPM entry is prepended to `bun.spec`; earlier entries are retained. Duplicate versions are not added twice.
 
-Each upstream notes file must start with `Upstream-Release-Date: YYYY-MM-DD`, followed by a blank line and the complete upstream release notes. The date metadata is used for the RPM changelog header and is not copied into the notes. The current release date is read from the official GitHub release metadata. If a release notes file is absent, the generator emits an explicit missing-summary entry with the official Bun release-notes URL rather than silently omitting that release.
+No static changelog text files, blog scraping, or invented fallback summaries are used. The source is the upstream GitHub repository's release and commit history. If the commit history does not provide enough confidently user-facing changes, generation fails and the update PR is not opened.
 
-The build-time generator has no dependency on Git history or rpmautospec. The SRPM changelog is verified with `rpm -qp --changelog` before artifacts are published.
+The scheduled/manual **Update Bun RPM changelog from upstream GitHub** workflow creates or updates a pull request for the `bun.spec` change. It does not push directly to `main`. The RPM build also generates a temporary SPEC from the same GitHub data and validates its version/changelog before building.
 
 ## GitHub Actions
 
-- Weekly scheduled build and manual `workflow_dispatch` build.
-- Manual input accepts a Bun version such as `1.4.4`; empty input resolves the latest upstream release.
-- Native x86_64 and aarch64 runners build Fedora 44 and Fedora 45 RPMs.
-- GitHub Releases receive RPMs, SRPMs, SHA256 files, changelog verification output, and build metadata.
+- The changelog updater checks upstream every six hours and can be run manually for a specific version.
+- The release workflow builds Fedora 44/45 RPMs for x86_64/aarch64.
+- GitHub Releases receive RPMs, SRPMs, SHA256 checksums, and build metadata.
 - Fedora 44 architecture-specific SRPMs are submitted to the configured COPR project.
 
 ## COPR setup
 
-Create a COPR project and enable these chroots where available:
+Enable these chroots where available:
 
 - `fedora-44-x86_64`
 - `fedora-45-x86_64`
 - `fedora-44-aarch64`
 - `fedora-45-aarch64`
 
-Configure these GitHub Actions repository secrets:
-
-| Secret | Description |
-|---|---|
-| `COPR_LOGIN` | COPR API login |
-| `COPR_TOKEN` | COPR API token |
-| `COPR_USERNAME` | COPR owner / username |
-| `COPR_PROJECT` | Full COPR project reference, including owner (for example `ehabsas/bun`) |
-
-Never commit the COPR token. The workflow writes it to a temporary configuration file with restrictive permissions.
+Configure repository secrets: `COPR_LOGIN`, `COPR_TOKEN`, `COPR_USERNAME`, and `COPR_PROJECT`. Never commit COPR credentials.
 
 ## Install from COPR
-
-Enable the official `ehabsas/bun` COPR repository and install Bun:
 
 ```bash
 sudo dnf copr enable ehabsas/bun
 sudo dnf install bun
 ```
 
-To refresh and upgrade Bun later:
-
-```bash
-sudo dnf upgrade --refresh bun
-```
-
-To remove Bun:
-
-```bash
-sudo dnf remove bun
-```
-
 COPR project: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
-## Local build script
+## Local build
 
-Run from the repository root in a Fedora 44 or 45 environment:
+Run from a Fedora 44 or 45 environment:
 
 ```bash
-bash scripts/build-rpm.sh 1.4.4 x86_64 44 true
+bash scripts/build-rpm.sh 1.5.0 x86_64 45 false
 ```
 
-Arguments are `VERSION ARCH FEDORA_VERSION MAKE_SRPM`. Set `MAKE_SRPM` to `true` to also create and verify an SRPM.
+Arguments are `VERSION ARCH FEDORA_VERSION MAKE_SRPM`. The generator needs network access to the GitHub API; set `GITHUB_TOKEN` to avoid the unauthenticated API rate limit.
 
 ## Important notes
 
-- The build script expects the repository checkout to be mounted at `/work`; Git history is not required.
-- The upstream release API must expose a SHA-256 digest for the selected binary archive; the script verifies it before packaging.
-- The initial COPR build should be reviewed before broad distribution.
-- RPM signing is not configured by this project.
+- RPM builds package the official upstream binaries; they do not compile Bun.
+- Upstream archive SHA256 digests are checked against GitHub release asset metadata.
+- RPM signing is not configured.
