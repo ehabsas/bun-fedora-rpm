@@ -171,7 +171,7 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> st
         if bullets:
             lines.append(f"- {section}:")
             lines.extend(f"  {bullet}" for bullet in bullets)
-    lines.append(f"- Source: https://github.com/{REPO}/compare/previous...bun-v{version}")
+    lines.append(f"- Upstream GitHub release: https://github.com/{REPO}/releases/tag/bun-v{version}")
     return "\n".join(lines)
 
 
