@@ -51,6 +51,7 @@ def main() -> int:
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--changelog-dir", type=Path, default=Path("packaging/changelogs"))
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--release-date", type=dt.date.fromisoformat, default=None)
     args = parser.parse_args()
 
     version_key(args.version)
@@ -69,8 +70,8 @@ def main() -> int:
         releases.append((release_version, release_date, notes))
 
     if not any(item[0] == args.version for item in releases):
-        today = dt.datetime.now(dt.timezone.utc).date()
-        releases.insert(0, (args.version, today, []))
+        release_date = args.release_date or dt.datetime.now(dt.timezone.utc).date()
+        releases.insert(0, (args.version, release_date, []))
 
     today = dt.datetime.now(dt.timezone.utc).date()
     output = args.spec.read_text(encoding="utf-8")
@@ -91,8 +92,9 @@ def main() -> int:
             entries.extend(rpm_lines(notes))
         else:
             entries.append(
-                f"- Upstream release summary is not available locally; "
-                f"add it to {args.changelog_dir}/{release_version}.txt."
+                f"- Upstream release summary is not available locally; add the complete notes to "
+                f"{args.changelog_dir}/{release_version}.txt "
+                f"(upstream: https://bun.com/blog/release-notes/bun-v{release_version})."
             )
         entries.append("")
 
