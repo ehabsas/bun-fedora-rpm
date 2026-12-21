@@ -2,7 +2,7 @@ name: Fully automated Bun RPM release
 
 on:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       version:
@@ -33,6 +33,14 @@ jobs:
       release_exists: ${{ steps.resolve.outputs.release_exists }}
       base_sha: ${{ steps.resolve.outputs.base_sha }}
     steps:
+      - name: Record scheduled/manual invocation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "Release check started."
+          echo "Event: ${GITHUB_EVENT_NAME}"
+          echo "UTC: $(date -u --iso-8601=seconds)"
+          echo "Cairo: $(TZ=Africa/Cairo date --iso-8601=seconds)"
       - uses: actions/checkout@v4
         with:
           ref: main
