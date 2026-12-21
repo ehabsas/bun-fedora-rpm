@@ -10,16 +10,11 @@ The build produces binary RPMs for Fedora 44 and 45. Fedora 44 jobs additionally
 
 ## Automatic changelog
 
-The SPEC keeps the Fedora-style placeholder:
+The committed SPEC uses a fixed Fedora RPM release and a build-time generated `%changelog`. The generator reads upstream release notes from `packaging/changelogs/VERSION.txt`, sorts all releases newest-first, and preserves the source text and ordering. It adds an RPM entry for Ehab El-Gedawy (<ehabsas@gmail.com>) for each packaged Bun release.
 
-```spec
-%changelog
-%autochangelog
-```
+Each upstream notes file may start with `Upstream-Release-Date: YYYY-MM-DD`, followed by a blank line and the complete upstream release notes. The date metadata is used for the RPM changelog header and is not copied into the notes. If a release notes file is absent, the generator emits an explicit missing-summary entry rather than silently omitting that release.
 
-The build script installs `rpmautospec`, runs `rpmautospec generate-changelog` from the checked-out packaging Git repository, and expands the generated entries into a build-only copy of the SPEC before invoking `rpmbuild`. GitHub Actions checks out the repository with `fetch-depth: 0`, because a shallow checkout does not provide the complete commit history needed for changelog generation.
-
-The script verifies the generated SRPM changelog with `rpm -qp --changelog`; it fails if no dated entries are present or if the placeholder remains unresolved. Changelog entries are based on Git commit summaries, authors, and timestamps. Write user-facing commit subjects, and add `[skip changelog]` on a separate commit-message line for commits that should not appear in the package changelog.
+The build-time generator has no dependency on Git history or rpmautospec. The SRPM changelog is verified with `rpm -qp --changelog` before artifacts are published.
 
 ## GitHub Actions
 
