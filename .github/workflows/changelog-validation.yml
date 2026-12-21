@@ -23,7 +23,7 @@ jobs:
         run: bash -n scripts/build-rpm.sh
 
       - name: Validate Python syntax
-        run: python3 -m py_compile scripts/generate-rpm-changelog.py tests/test_generate_rpm_changelog.py
+        run: python3 -m py_compile scripts/generate-rpm-changelog.py scripts/wait-for-copr-builds.py tests/test_generate_rpm_changelog.py
 
       - name: Test GitHub changelog generation
         run: python3 -m unittest discover -s tests -v

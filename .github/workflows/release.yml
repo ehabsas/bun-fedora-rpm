@@ -1,4 +1,4 @@
-name: Build and publish Bun RPM
+name: Fully automated Bun RPM release
 
 on:
   schedule:
@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Bun version to build (for example 1.4.4); empty = latest upstream release"
+        description: "Bun version (empty = latest stable upstream release)"
         required: false
         type: string
+      force:
+        description: "Rebuild even when this version is already fully published"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -18,57 +23,144 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  resolve-version:
-    name: Resolve upstream version
+  resolve:
+    name: Resolve release and detect completed publication
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       should_build: ${{ steps.resolve.outputs.should_build }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
     steps:
-      - name: Resolve latest release or manual version
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Resolve upstream version and idempotency
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
+          FORCE: ${{ inputs.force }}
         shell: bash
         run: |
           set -Eeuo pipefail
-
           if [[ -n "${INPUT_VERSION}" ]]; then
             VERSION="${INPUT_VERSION#v}"
-            TAG="bun-v${VERSION}"
           else
             TAG="$(gh api repos/oven-sh/bun/releases/latest --jq '.tag_name')"
-
-            if [[ -z "${TAG}" || "${TAG}" == "null" ]]; then
-              echo "Failed to resolve the latest Bun release tag." >&2
-              exit 1
-            fi
-
             VERSION="${TAG#bun-v}"
             VERSION="${VERSION#v}"
           fi
 
-          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid or unsupported version: ${VERSION}" >&2
+          [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid Bun version: ${VERSION}" >&2
             exit 1
-          fi
-
+          }
+          TAG="bun-v${VERSION}"
           SHOULD_BUILD=true
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            SHOULD_BUILD=false
-            echo "Release ${TAG} already exists; skipping duplicate build."
+
+          if [[ "${FORCE}" != "true" ]] && gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            ASSETS="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+            REQUIRED=(
+              "bun-${VERSION}-1.fc44.x86_64.rpm"
+              "bun-${VERSION}-1.fc45.x86_64.rpm"
+              "bun-${VERSION}-1.fc44.aarch64.rpm"
+              "bun-${VERSION}-1.fc45.aarch64.rpm"
+              "bun-${VERSION}-1.x86_64.src.rpm"
+              "bun-${VERSION}-1.aarch64.src.rpm"
+              "bun.spec"
+              "changelog-${VERSION}.txt"
+              "SHA256SUMS"
+            )
+            COMPLETE=true
+            for asset in "${REQUIRED[@]}"; do
+              grep -Fxq "${asset}" <<< "${ASSETS}" || COMPLETE=false
+            done
+            CURRENT_SPEC_VERSION="$(awk '/^Version:/ {print $2; exit}' bun.spec)"
+            if [[ "${COMPLETE}" == "true" && "${CURRENT_SPEC_VERSION}" == "${VERSION}" ]]; then
+              SHOULD_BUILD=false
+              echo "Bun ${VERSION} is already fully published and committed; skipping."
+            fi
           fi
 
+          echo "base_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "should_build=${SHOULD_BUILD}" >> "${GITHUB_OUTPUT}"
 
+  prepare:
+    name: Generate and validate upstream changelog
+    needs: resolve
+    if: needs.resolve.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Run changelog regression tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Generate complete upstream changelog and SPEC
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/generate-rpm-changelog.py \
+            --version "${VERSION}" \
+            --spec bun.spec \
+            --output bun.spec.generated \
+            --token "${GITHUB_TOKEN}"
+          mv bun.spec.generated bun.spec
+
+          python3 - "${VERSION}" <<'PY'
+          from pathlib import Path
+          import sys
+
+          version = sys.argv[1]
+          text = Path("bun.spec").read_text(encoding="utf-8")
+          marker = "%changelog"
+          if text.count(marker) != 1:
+              raise SystemExit("Expected exactly one %changelog section")
+          body = text.split(marker, 1)[1].lstrip("\n")
+          lines = []
+          entries = 0
+          for line in body.splitlines():
+              if line.startswith("* "):
+                  entries += 1
+                  if entries > 1:
+                      break
+              lines.append(line)
+          if not lines or f"- {version}-1" not in lines[0]:
+              raise SystemExit("Generated changelog does not start with the requested version")
+          Path(f"changelog-{version}.txt").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+          PY
+
+          grep -q "^Version:[[:space:]]*${VERSION}$" bun.spec
+          grep -q " - ${VERSION}-1$" bun.spec
+
+      - name: Upload generated packaging inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-generated-spec
+          path: |
+            bun.spec
+            changelog-${{ needs.resolve.outputs.version }}.txt
+          if-no-files-found: error
+          retention-days: 3
+
   build:
     name: Fedora ${{ matrix.fedora }} / ${{ matrix.arch }}
-    needs: resolve-version
-    if: needs.resolve-version.outputs.should_build == 'true'
+    needs: [resolve, prepare]
+    if: needs.resolve.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -95,12 +187,24 @@ jobs:
             make_srpm: "false"
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout packaging repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
 
-      - name: Build RPM and (Fedora 44 only) SRPM
+      - name: Download the single validated SPEC
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-generated-spec
+          path: generated
+
+      - name: Install generated SPEC
+        run: |
+          set -Eeuo pipefail
+          cp generated/bun.spec bun.spec
+
+      - name: Build RPM and Fedora 44 SRPM
         env:
-          VERSION: ${{ needs.resolve-version.outputs.version }}
+          VERSION: ${{ needs.resolve.outputs.version }}
           ARCH: ${{ matrix.arch }}
           FEDORA_VERSION: ${{ matrix.fedora }}
           MAKE_SRPM: ${{ matrix.make_srpm }}
@@ -117,65 +221,53 @@ jobs:
             "fedora:${FEDORA_VERSION}" \
             bash scripts/build-rpm.sh "${VERSION}" "${ARCH}" "${FEDORA_VERSION}" "${MAKE_SRPM}"
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - name: Verify exact binary RPM and required SRPM
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          FEDORA_VERSION: ${{ matrix.fedora }}
+          MAKE_SRPM: ${{ matrix.make_srpm }}
+        run: |
+          set -Eeuo pipefail
+          mapfile -t RPMS < <(find dist -maxdepth 1 -type f -name "bun-${VERSION}-1.fc${FEDORA_VERSION}.${ARCH}.rpm")
+          [[ "${#RPMS[@]}" -eq 1 ]] || {
+            echo "Expected exactly one binary RPM for Fedora ${FEDORA_VERSION}/${ARCH}" >&2
+            find dist -maxdepth 1 -type f -print
+            exit 1
+          }
+          if [[ "${MAKE_SRPM}" == "true" ]]; then
+            test -s "dist/bun-${VERSION}-1.${ARCH}.src.rpm"
+          fi
+
+      - uses: actions/upload-artifact@v4
         with:
           name: bun-build-${{ matrix.fedora }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
-  publish-github-release:
-    name: Publish GitHub Release
-    needs: [resolve-version, build]
-    if: needs.resolve-version.outputs.should_build == 'true'
+  submit-copr:
+    name: Submit architecture SRPMs to COPR
+    needs: [resolve, build]
+    if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
+    outputs:
+      x86_build_id: ${{ steps.submit.outputs.x86_build_id }}
+      arm_build_id: ${{ steps.submit.outputs.arm_build_id }}
     steps:
-      - name: Download all build artifacts
+      - name: Download Fedora 44 x86_64 SRPM
         uses: actions/download-artifact@v4
         with:
-          pattern: bun-build-*
-          path: release-assets
-          merge-multiple: true
+          name: bun-build-44-x86_64
+          path: srpm-x86
 
-      - name: Prepare release checksums
-        env:
-          VERSION: ${{ needs.resolve-version.outputs.version }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          cd release-assets
-          sha256sum ./*.rpm > SHA256SUMS
-          printf 'Bun version: %s\n' "${VERSION}" > build-metadata.txt
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.resolve-version.outputs.tag }}
-          name: Bun ${{ needs.resolve-version.outputs.version }} - Fedora RPMs
-          generate_release_notes: true
-          files: release-assets/*
-
-  publish-copr:
-    name: Submit ${{ matrix.arch }} SRPM to COPR
-    needs: [resolve-version, build]
-    if: needs.resolve-version.outputs.should_build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-          - arch: aarch64
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Download Fedora 44 SRPM artifact
+      - name: Download Fedora 44 aarch64 SRPM
         uses: actions/download-artifact@v4
         with:
-          name: bun-build-44-${{ matrix.arch }}
-          path: dist
+          name: bun-build-44-aarch64
+          path: srpm-arm
 
       - name: Install COPR client
-        shell: bash
         run: |
           set -Eeuo pipefail
           sudo apt-get update
@@ -204,23 +296,235 @@ jobs:
           copr_url = https://copr.fedorainfracloud.org
           EOF2
 
-      - name: Submit SRPM to COPR
+      - name: Submit both architecture builds
+        id: submit
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
-          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         shell: bash
         run: |
           set -Eeuo pipefail
           : "${COPR_PROJECT:?Missing COPR_PROJECT secret}"
-          mapfile -t SRPMS < <(find dist -maxdepth 1 -type f -name '*.src.rpm' -print)
-          if [[ "${#SRPMS[@]}" -ne 1 ]]; then
-            printf 'Expected exactly one SRPM, found %s\n' "${#SRPMS[@]}" >&2
-            ls -lah dist
+          X86_SRPM="srpm-x86/bun-${VERSION}-1.x86_64.src.rpm"
+          ARM_SRPM="srpm-arm/bun-${VERSION}-1.aarch64.src.rpm"
+          test -s "${X86_SRPM}"
+          test -s "${ARM_SRPM}"
+
+          X86_ID=""
+          cancel_partial_submission() {
+            if [[ -n "${X86_ID}" ]]; then
+              echo "Canceling x86_64 COPR build ${X86_ID} because the second submission failed."
+              copr-cli cancel "${X86_ID}" || true
+            fi
+          }
+          trap cancel_partial_submission ERR
+
+          X86_OUTPUT="$(copr-cli build --nowait \
+            --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 \
+            "${COPR_PROJECT}" "${X86_SRPM}")"
+          printf '%s\n' "${X86_OUTPUT}"
+          X86_ID="$(sed -nE 's/.*Created builds: ([0-9]+).*/\1/p' <<< "${X86_OUTPUT}" | tail -n1)"
+          [[ "${X86_ID}" =~ ^[0-9]+$ ]] || {
+            echo "Could not parse x86_64 COPR build ID" >&2
             exit 1
+          }
+
+          ARM_OUTPUT="$(copr-cli build --nowait \
+            --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 \
+            "${COPR_PROJECT}" "${ARM_SRPM}")"
+          printf '%s\n' "${ARM_OUTPUT}"
+          ARM_ID="$(sed -nE 's/.*Created builds: ([0-9]+).*/\1/p' <<< "${ARM_OUTPUT}" | tail -n1)"
+          [[ "${ARM_ID}" =~ ^[0-9]+$ ]] || {
+            echo "Could not parse aarch64 COPR build ID" >&2
+            exit 1
+          }
+          trap - ERR
+
+          echo "x86_build_id=${X86_ID}" >> "${GITHUB_OUTPUT}"
+          echo "arm_build_id=${ARM_ID}" >> "${GITHUB_OUTPUT}"
+          echo "x86_64 COPR build: https://copr.fedorainfracloud.org/coprs/build/${X86_ID}/"
+          echo "aarch64 COPR build: https://copr.fedorainfracloud.org/coprs/build/${ARM_ID}/"
+
+  monitor-copr:
+    name: Wait for all four COPR chroots and verify RPMs
+    needs: [resolve, submit-copr]
+    if: needs.resolve.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install COPR CLI and metadata decompression support
+        run: |
+          set -Eeuo pipefail
+          python3 -m pip install --user --break-system-packages copr-cli zstandard
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      - name: Configure COPR credentials for automatic cleanup
+        env:
+          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${COPR_LOGIN:?Missing COPR_LOGIN secret}"
+          : "${COPR_TOKEN:?Missing COPR_TOKEN secret}"
+          : "${COPR_USERNAME:?Missing COPR_USERNAME secret}"
+          mkdir -p "${HOME}/.config"
+          umask 077
+          cat > "${HOME}/.config/copr" <<EOF2
+          [copr-cli]
+          login = ${COPR_LOGIN}
+          username = ${COPR_USERNAME}
+          token = ${COPR_TOKEN}
+          copr_url = https://copr.fedorainfracloud.org
+          EOF2
+
+      - name: Poll COPR to terminal states and verify public RPM publication
+        env:
+          X86_BUILD_ID: ${{ needs.submit-copr.outputs.x86_build_id }}
+          ARM_BUILD_ID: ${{ needs.submit-copr.outputs.arm_build_id }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
+          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "${COPR_PROJECT}" == */* ]]; then
+            COPR_OWNER="${COPR_PROJECT%%/*}"
+            COPR_PROJECT_NAME="${COPR_PROJECT#*/}"
+          else
+            COPR_OWNER="${COPR_USERNAME}"
+            COPR_PROJECT_NAME="${COPR_PROJECT}"
+          fi
+          python3 scripts/wait-for-copr-builds.py \
+            --x86-build "${X86_BUILD_ID}" \
+            --arm-build "${ARM_BUILD_ID}" \
+            --version "${VERSION}" \
+            --copr-owner "${COPR_OWNER}" \
+            --copr-project "${COPR_PROJECT_NAME}" \
+            --timeout 14400 \
+            --interval 30 \
+            --publish-timeout 1200
+
+      - name: Cancel remaining COPR builds if monitoring fails
+        if: failure()
+        env:
+          X86_BUILD_ID: ${{ needs.submit-copr.outputs.x86_build_id }}
+          ARM_BUILD_ID: ${{ needs.submit-copr.outputs.arm_build_id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for build_id in "${X86_BUILD_ID}" "${ARM_BUILD_ID}"; do
+            if [[ "${build_id}" =~ ^[0-9]+$ ]]; then
+              echo "Canceling unfinished COPR build ${build_id} after pipeline failure."
+              copr-cli cancel "${build_id}" || true
+            fi
+          done
+
+  publish:
+    name: Publish verified release assets and commit SPEC
+    needs: [resolve, prepare, build, monitor-copr]
+    if: needs.resolve.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download all four Fedora build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bun-build-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download generated SPEC and changelog
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-generated-spec
+          path: release-assets
+
+      - name: Validate release payload and generate global checksums
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd release-assets
+          EXPECTED=(
+            "bun-${VERSION}-1.fc44.x86_64.rpm"
+            "bun-${VERSION}-1.fc45.x86_64.rpm"
+            "bun-${VERSION}-1.fc44.aarch64.rpm"
+            "bun-${VERSION}-1.fc45.aarch64.rpm"
+            "bun-${VERSION}-1.x86_64.src.rpm"
+            "bun-${VERSION}-1.aarch64.src.rpm"
+            "bun.spec"
+            "changelog-${VERSION}.txt"
+          )
+          for file in "${EXPECTED[@]}"; do
+            test -s "${file}" || {
+              echo "Missing required release asset: ${file}" >&2
+              find . -maxdepth 1 -type f -printf '%f\n'
+              exit 1
+            }
+          done
+          printf 'Bun version: %s\n' "${VERSION}" > build-metadata.txt
+          printf 'Targets: Fedora 44/45 x86_64/aarch64\n' >> build-metadata.txt
+          printf 'COPR: all four chroots succeeded and RPM results were verified\n' >> build-metadata.txt
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' \
+            | sort -z \
+            | xargs -0 sha256sum > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora RPMs" \
+              --notes "Automated Fedora RPM release for Bun ${VERSION}. All four Fedora 44/45 x86_64/aarch64 COPR chroots completed successfully and their RPM results were verified." \
+              --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "Bun ${VERSION} - Fedora RPMs" \
+              --notes "Automated Fedora RPM release for Bun ${VERSION}. All four Fedora 44/45 x86_64/aarch64 COPR chroots completed successfully and their RPM results were verified." \
+              --repo "${GITHUB_REPOSITORY}"
           fi
 
-          # Submit each architecture SRPM only to its matching Fedora chroots.
-          copr-cli build \
-            --chroot "fedora-44-${ARCH}" \
-            --chroot "fedora-45-${ARCH}" \
-            "${COPR_PROJECT}" "${SRPMS[0]}"
+      - name: Commit generated SPEC to main after successful publication
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git fetch origin main
+          if ! git diff --quiet "${BASE_SHA}" origin/main -- bun.spec; then
+            echo "bun.spec changed on main while this release was building; refusing to overwrite it." >&2
+            exit 1
+          fi
+          git switch --force-create release-spec origin/main
+          cp "release-assets/bun.spec" bun.spec
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bun.spec
+          if git diff --cached --quiet; then
+            echo "bun.spec already contains Bun ${VERSION}; no commit needed."
+          else
+            git commit -m "Update Bun RPM spec and changelog for ${VERSION}"
+            git push origin HEAD:main
+          fi

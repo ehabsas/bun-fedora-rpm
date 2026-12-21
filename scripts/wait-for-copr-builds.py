@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Wait for every COPR chroot and verify Bun RPMs are in public repo metadata."""
+
+from __future__ import annotations
+
+import argparse
+import bz2
+import gzip
+import json
+import lzma
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+API = "https://copr.fedorainfracloud.org/api_3"
+REPO = "https://download.copr.fedorainfracloud.org/results"
+TERMINAL = {"succeeded", "failed", "canceled", "cancelled", "skipped"}
+
+
+def request_bytes(url: str, *, method: str = "GET"):
+    request = urllib.request.Request(
+        url,
+        method=method,
+        headers={
+            "Accept": "*/*",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "User-Agent": "bun-fedora-rpm-ci",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return response.status, response.read() if method == "GET" else b""
+
+
+def get_json(path: str):
+    _, payload = request_bytes(f"{API}{path}")
+    return json.loads(payload)
+
+
+def get_chroot(build_id: int, chroot: str):
+    query = urllib.parse.urlencode({"build_id": build_id, "chrootname": chroot})
+    payload = get_json(f"/build-chroot?{query}")
+    return payload.get("build_chroot", payload)
+
+
+def get_packages(build_id: int, chroot: str):
+    query = urllib.parse.urlencode({"build_id": build_id, "chrootname": chroot})
+    payload = get_json(f"/build-chroot/built-packages?{query}")
+    return payload.get("packages", [])
+
+
+def unpack_metadata(href: str, data: bytes):
+    if href.endswith(".gz"):
+        return gzip.decompress(data)
+    if href.endswith(".bz2"):
+        return bz2.decompress(data)
+    if href.endswith(".xz"):
+        return lzma.decompress(data)
+    if href.endswith(".zst"):
+        try:
+            import zstandard
+        except ImportError as exc:
+            raise RuntimeError("COPR primary metadata uses zstd; install zstandard") from exc
+        return zstandard.ZstdDecompressor().decompress(data)
+    return data
+
+
+def public_repo_has_rpm(owner: str, project: str, chroot: str, version: str, arch: str, build_id: int):
+    base = f"{REPO}/{urllib.parse.quote(owner, safe='@')}/{urllib.parse.quote(project)}/{chroot}/"
+    cache_buster = f"?build={build_id}&check={int(time.time())}"
+    _, repomd_data = request_bytes(base + "repodata/repomd.xml" + cache_buster)
+    root = ET.fromstring(repomd_data)
+    ns = {"repo": "http://linux.duke.edu/metadata/repo"}
+    primary_href = None
+    for data in root.findall("repo:data", ns):
+        if data.attrib.get("type") == "primary":
+            location = data.find("repo:location", ns)
+            if location is not None:
+                primary_href = location.attrib.get("href")
+                break
+    if not primary_href:
+        raise RuntimeError(f"No primary metadata location in COPR repomd.xml for {chroot}")
+
+    _, primary_data = request_bytes(urllib.parse.urljoin(base, primary_href) + cache_buster)
+    primary_xml = unpack_metadata(primary_href, primary_data)
+    packages_root = ET.fromstring(primary_xml)
+    rpm_ns = {"rpm": "http://linux.duke.edu/metadata/common"}
+    for package in packages_root.findall("rpm:package", rpm_ns):
+        name = package.findtext("rpm:name", namespaces=rpm_ns)
+        arch_name = package.findtext("rpm:arch", namespaces=rpm_ns)
+        version_node = package.find("rpm:version", rpm_ns)
+        location_node = package.find("rpm:location", rpm_ns)
+        if version_node is None or location_node is None:
+            continue
+        if (
+            name == "bun"
+            and arch_name == arch
+            and version_node.attrib.get("ver") == version
+        ):
+            rpm_url = urllib.parse.urljoin(base, location_node.attrib["href"])
+            request_bytes(rpm_url, method="HEAD")
+            return rpm_url
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--x86-build", type=int, required=True)
+    parser.add_argument("--arm-build", type=int, required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--copr-owner", required=True)
+    parser.add_argument("--copr-project", required=True)
+    parser.add_argument("--timeout", type=int, default=14400)
+    parser.add_argument("--interval", type=int, default=30)
+    parser.add_argument("--publish-timeout", type=int, default=1200)
+    args = parser.parse_args()
+
+    targets = [
+        (args.x86_build, "fedora-44-x86_64", "x86_64"),
+        (args.x86_build, "fedora-45-x86_64", "x86_64"),
+        (args.arm_build, "fedora-44-aarch64", "aarch64"),
+        (args.arm_build, "fedora-45-aarch64", "aarch64"),
+    ]
+    deadline = time.monotonic() + args.timeout
+    last_status = {}
+
+    while True:
+        all_terminal = True
+        for build_id, chroot, _ in targets:
+            state = get_chroot(build_id, chroot)
+            status = str(state.get("status", "")).lower()
+            if not status:
+                raise RuntimeError(
+                    f"COPR returned no status for build {build_id}, chroot {chroot}: "
+                    f"{json.dumps(state, sort_keys=True)}"
+                )
+            if last_status.get(chroot) != status:
+                print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
+                last_status[chroot] = status
+            if status not in TERMINAL:
+                all_terminal = False
+
+        if all_terminal:
+            break
+        if time.monotonic() >= deadline:
+            pending = [
+                f"{chroot}={last_status.get(chroot, 'unknown')}"
+                for _, chroot, _ in targets
+                if last_status.get(chroot) not in TERMINAL
+            ]
+            raise RuntimeError(
+                f"Timed out after {args.timeout}s waiting for COPR: {', '.join(pending)}"
+            )
+        time.sleep(args.interval)
+
+    failures = []
+    for build_id, chroot, _ in targets:
+        if last_status[chroot] != "succeeded":
+            state = get_chroot(build_id, chroot)
+            details = [
+                state.get("url_build_log"),
+                state.get("url_backend_log"),
+            ]
+            logs = ", ".join(url for url in details if url) or "no log URL returned"
+            failures.append(f"{chroot}={last_status[chroot]} (logs: {logs})")
+    if failures:
+        raise RuntimeError("COPR chroot build failure(s): " + "; ".join(failures))
+
+    publish_deadline = time.monotonic() + args.publish_timeout
+    verified = set()
+    last_errors = {}
+    while len(verified) < len(targets):
+        for build_id, chroot, arch in targets:
+            if chroot in verified:
+                continue
+            try:
+                packages = get_packages(build_id, chroot)
+                bun_packages = [
+                    item for item in packages
+                    if item.get("name") == "bun"
+                    and item.get("version") == args.version
+                    and item.get("arch") == arch
+                ]
+                if not bun_packages:
+                    raise RuntimeError(
+                        f"COPR build succeeded but API has no Bun {args.version}/{arch} package"
+                    )
+                rpm_url = public_repo_has_rpm(
+                    args.copr_owner, args.copr_project, chroot, args.version, arch, build_id
+                )
+                if not rpm_url:
+                    raise RuntimeError(
+                        f"Bun {args.version}/{arch} is not yet present in public repository metadata"
+                    )
+                print(f"Published RPM verified: {chroot} -> {rpm_url}", flush=True)
+                verified.add(chroot)
+            except (RuntimeError, urllib.error.URLError, TimeoutError, ET.ParseError, OSError) as exc:
+                last_errors[chroot] = str(exc)
+                print(f"Waiting for COPR publication on {chroot}: {exc}", flush=True)
+
+        if len(verified) == len(targets):
+            break
+        if time.monotonic() >= publish_deadline:
+            pending = "; ".join(
+                f"{chroot}: {last_errors.get(chroot, 'not verified')}"
+                for _, chroot, _ in targets if chroot not in verified
+            )
+            raise RuntimeError(
+                f"COPR builds succeeded but public repository publication was not verified "
+                f"within {args.publish_timeout}s: {pending}"
+            )
+        time.sleep(args.interval)
+
+    print("All four COPR chroots succeeded; all four Bun RPMs are present in public repo metadata and downloadable.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (RuntimeError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        print(f"COPR verification failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
