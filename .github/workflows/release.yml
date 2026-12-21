@@ -30,6 +30,7 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       should_build: ${{ steps.resolve.outputs.should_build }}
+      release_exists: ${{ steps.resolve.outputs.release_exists }}
       base_sha: ${{ steps.resolve.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v4
@@ -60,28 +61,13 @@ jobs:
           }
           TAG="bun-v${VERSION}"
           SHOULD_BUILD=true
+          RELEASE_EXISTS=false
 
-          if [[ "${FORCE}" != "true" ]] && gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            ASSETS="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
-            REQUIRED=(
-              "bun-${VERSION}-1.fc44.x86_64.rpm"
-              "bun-${VERSION}-1.fc45.x86_64.rpm"
-              "bun-${VERSION}-1.fc44.aarch64.rpm"
-              "bun-${VERSION}-1.fc45.aarch64.rpm"
-              "bun-${VERSION}-1.x86_64.src.rpm"
-              "bun-${VERSION}-1.aarch64.src.rpm"
-              "bun.spec"
-              "changelog-${VERSION}.txt"
-              "SHA256SUMS"
-            )
-            COMPLETE=true
-            for asset in "${REQUIRED[@]}"; do
-              grep -Fxq "${asset}" <<< "${ASSETS}" || COMPLETE=false
-            done
-            CURRENT_SPEC_VERSION="$(awk '/^Version:/ {print $2; exit}' bun.spec)"
-            if [[ "${COMPLETE}" == "true" && "${CURRENT_SPEC_VERSION}" == "${VERSION}" ]]; then
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+            if [[ "${FORCE}" != "true" ]]; then
               SHOULD_BUILD=false
-              echo "Bun ${VERSION} is already fully published and committed; skipping."
+              echo "GitHub Release ${TAG} already exists; skipping build and preserving its assets."
             fi
           fi
 
@@ -89,6 +75,7 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "should_build=${SHOULD_BUILD}" >> "${GITHUB_OUTPUT}"
+          echo "release_exists=${RELEASE_EXISTS}" >> "${GITHUB_OUTPUT}"
 
   prepare:
     name: Generate and validate upstream changelog
@@ -246,177 +233,9 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  submit-copr:
-    name: Submit architecture SRPMs to COPR
-    needs: [resolve, build]
-    if: needs.resolve.outputs.should_build == 'true'
-    runs-on: ubuntu-24.04
-    outputs:
-      x86_build_id: ${{ steps.submit.outputs.x86_build_id }}
-      arm_build_id: ${{ steps.submit.outputs.arm_build_id }}
-    steps:
-      - name: Download Fedora 44 x86_64 SRPM
-        uses: actions/download-artifact@v4
-        with:
-          name: bun-build-44-x86_64
-          path: srpm-x86
-
-      - name: Download Fedora 44 aarch64 SRPM
-        uses: actions/download-artifact@v4
-        with:
-          name: bun-build-44-aarch64
-          path: srpm-arm
-
-      - name: Install COPR client
-        run: |
-          set -Eeuo pipefail
-          sudo apt-get update
-          sudo apt-get install -y python3-pip
-          python3 -m pip install --user --break-system-packages copr-cli
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-
-      - name: Configure COPR credentials
-        env:
-          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
-          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
-          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          : "${COPR_LOGIN:?Missing COPR_LOGIN secret}"
-          : "${COPR_TOKEN:?Missing COPR_TOKEN secret}"
-          : "${COPR_USERNAME:?Missing COPR_USERNAME secret}"
-          mkdir -p "${HOME}/.config"
-          umask 077
-          cat > "${HOME}/.config/copr" <<EOF2
-          [copr-cli]
-          login = ${COPR_LOGIN}
-          username = ${COPR_USERNAME}
-          token = ${COPR_TOKEN}
-          copr_url = https://copr.fedorainfracloud.org
-          EOF2
-
-      - name: Submit both architecture builds
-        id: submit
-        env:
-          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
-          VERSION: ${{ needs.resolve.outputs.version }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          : "${COPR_PROJECT:?Missing COPR_PROJECT secret}"
-          X86_SRPM="srpm-x86/bun-${VERSION}-1.x86_64.src.rpm"
-          ARM_SRPM="srpm-arm/bun-${VERSION}-1.aarch64.src.rpm"
-          test -s "${X86_SRPM}"
-          test -s "${ARM_SRPM}"
-
-          X86_ID=""
-          cancel_partial_submission() {
-            if [[ -n "${X86_ID}" ]]; then
-              echo "Canceling x86_64 COPR build ${X86_ID} because the second submission failed."
-              copr-cli cancel "${X86_ID}" || true
-            fi
-          }
-          trap cancel_partial_submission ERR
-
-          X86_OUTPUT="$(copr-cli build --nowait \
-            --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 \
-            "${COPR_PROJECT}" "${X86_SRPM}")"
-          printf '%s\n' "${X86_OUTPUT}"
-          X86_ID="$(sed -nE 's/.*Created builds: ([0-9]+).*/\1/p' <<< "${X86_OUTPUT}" | tail -n1)"
-          [[ "${X86_ID}" =~ ^[0-9]+$ ]] || {
-            echo "Could not parse x86_64 COPR build ID" >&2
-            exit 1
-          }
-
-          ARM_OUTPUT="$(copr-cli build --nowait \
-            --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 \
-            "${COPR_PROJECT}" "${ARM_SRPM}")"
-          printf '%s\n' "${ARM_OUTPUT}"
-          ARM_ID="$(sed -nE 's/.*Created builds: ([0-9]+).*/\1/p' <<< "${ARM_OUTPUT}" | tail -n1)"
-          [[ "${ARM_ID}" =~ ^[0-9]+$ ]] || {
-            echo "Could not parse aarch64 COPR build ID" >&2
-            exit 1
-          }
-          trap - ERR
-
-          echo "x86_build_id=${X86_ID}" >> "${GITHUB_OUTPUT}"
-          echo "arm_build_id=${ARM_ID}" >> "${GITHUB_OUTPUT}"
-          echo "x86_64 COPR build: https://copr.fedorainfracloud.org/coprs/build/${X86_ID}/"
-          echo "aarch64 COPR build: https://copr.fedorainfracloud.org/coprs/build/${ARM_ID}/"
-
-  monitor-copr:
-    name: Wait for all four COPR chroots and verify RPMs
-    needs: [resolve, submit-copr]
-    if: needs.resolve.outputs.should_build == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Install Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-
-      - name: Install COPR CLI and metadata decompression support
-        run: |
-          set -Eeuo pipefail
-          python3 -m pip install --user --break-system-packages copr-cli zstandard
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-
-      - name: Configure COPR credentials for automatic cleanup
-        env:
-          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
-          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
-          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          : "${COPR_LOGIN:?Missing COPR_LOGIN secret}"
-          : "${COPR_TOKEN:?Missing COPR_TOKEN secret}"
-          : "${COPR_USERNAME:?Missing COPR_USERNAME secret}"
-          mkdir -p "${HOME}/.config"
-          umask 077
-          cat > "${HOME}/.config/copr" <<EOF2
-          [copr-cli]
-          login = ${COPR_LOGIN}
-          username = ${COPR_USERNAME}
-          token = ${COPR_TOKEN}
-          copr_url = https://copr.fedorainfracloud.org
-          EOF2
-
-      - name: Poll COPR to terminal states and verify public RPM publication
-        env:
-          X86_BUILD_ID: ${{ needs.submit-copr.outputs.x86_build_id }}
-          ARM_BUILD_ID: ${{ needs.submit-copr.outputs.arm_build_id }}
-          VERSION: ${{ needs.resolve.outputs.version }}
-          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
-          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          if [[ "${COPR_PROJECT}" == */* ]]; then
-            COPR_OWNER="${COPR_PROJECT%%/*}"
-            COPR_PROJECT_NAME="${COPR_PROJECT#*/}"
-          else
-            COPR_OWNER="${COPR_USERNAME}"
-            COPR_PROJECT_NAME="${COPR_PROJECT}"
-          fi
-          python3 scripts/wait-for-copr-builds.py \
-            --x86-build "${X86_BUILD_ID}" \
-            --arm-build "${ARM_BUILD_ID}" \
-            --version "${VERSION}" \
-            --copr-owner "${COPR_OWNER}" \
-            --copr-project "${COPR_PROJECT_NAME}" \
-            --timeout 14400 \
-            --interval 30 \
-            --publish-timeout 1200
-
   publish:
     name: Publish verified release assets and commit SPEC
-    needs: [resolve, prepare, build, monitor-copr]
+    needs: [resolve, prepare, build]
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -464,7 +283,7 @@ jobs:
           done
           printf 'Bun version: %s\n' "${VERSION}" > build-metadata.txt
           printf 'Targets: Fedora 44/45 x86_64/aarch64\n' >> build-metadata.txt
-          printf 'COPR: all four chroots succeeded and RPM results were verified\n' >> build-metadata.txt
+          printf 'COPR: submitted and tracked separately after GitHub Release publication\n' >> build-metadata.txt
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' \
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS
@@ -481,12 +300,12 @@ jobs:
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
             gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora RPMs" \
-              --notes "Automated Fedora RPM release for Bun ${VERSION}. All four Fedora 44/45 x86_64/aarch64 COPR chroots completed successfully and their RPM results were verified." \
+              --notes "Automated Fedora RPM release for Bun ${VERSION}. Local Fedora 44/45 x86_64/aarch64 RPM builds and release assets were verified. COPR publication is tracked separately and can be retried without rebuilding." \
               --repo "${GITHUB_REPOSITORY}"
           else
             gh release create "${TAG}" release-assets/* \
               --title "Bun ${VERSION} - Fedora RPMs" \
-              --notes "Automated Fedora RPM release for Bun ${VERSION}. All four Fedora 44/45 x86_64/aarch64 COPR chroots completed successfully and their RPM results were verified." \
+              --notes "Automated Fedora RPM release for Bun ${VERSION}. Local Fedora 44/45 x86_64/aarch64 RPM builds and release assets were verified. COPR publication is tracked separately and can be retried without rebuilding." \
               --repo "${GITHUB_REPOSITORY}"
           fi
 
@@ -513,3 +332,18 @@ jobs:
             git commit -m "Update Bun RPM spec and changelog for ${VERSION}"
             git push origin HEAD:main
           fi
+
+  copr:
+    name: Publish the existing GitHub Release to COPR
+    needs: [resolve, publish]
+    if: >-
+      always() &&
+      needs.resolve.result == 'success' &&
+      (
+        needs.resolve.outputs.should_build == 'false' ||
+        needs.publish.result == 'success'
+      )
+    uses: ./.github/workflows/copr-publish.yml
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+    secrets: inherit
