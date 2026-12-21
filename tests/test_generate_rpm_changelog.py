@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import datetime as dt
-import sys
+import importlib.util
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-import generate_rpm_changelog as changelog
+GENERATOR = ROOT / "scripts" / "generate-rpm-changelog.py"
+SPEC = importlib.util.spec_from_file_location("generate_rpm_changelog", GENERATOR)
+changelog = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(changelog)
 
 
 class ChangelogTests(unittest.TestCase):
