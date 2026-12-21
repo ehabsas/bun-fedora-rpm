@@ -360,8 +360,32 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Install metadata decompression support
-        run: python3 -m pip install --user zstandard
+      - name: Install COPR CLI and metadata decompression support
+        run: |
+          set -Eeuo pipefail
+          python3 -m pip install --user --break-system-packages copr-cli zstandard
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      - name: Configure COPR credentials for automatic cleanup
+        env:
+          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${COPR_LOGIN:?Missing COPR_LOGIN secret}"
+          : "${COPR_TOKEN:?Missing COPR_TOKEN secret}"
+          : "${COPR_USERNAME:?Missing COPR_USERNAME secret}"
+          mkdir -p "${HOME}/.config"
+          umask 077
+          cat > "${HOME}/.config/copr" <<EOF2
+          [copr-cli]
+          login = ${COPR_LOGIN}
+          username = ${COPR_USERNAME}
+          token = ${COPR_TOKEN}
+          copr_url = https://copr.fedorainfracloud.org
+          EOF2
 
       - name: Poll COPR to terminal states and verify public RPM publication
         env:
@@ -389,6 +413,21 @@ jobs:
             --timeout 14400 \
             --interval 30 \
             --publish-timeout 1200
+
+      - name: Cancel remaining COPR builds if monitoring fails
+        if: failure()
+        env:
+          X86_BUILD_ID: ${{ needs.submit-copr.outputs.x86_build_id }}
+          ARM_BUILD_ID: ${{ needs.submit-copr.outputs.arm_build_id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for build_id in "${X86_BUILD_ID}" "${ARM_BUILD_ID}"; do
+            if [[ "${build_id}" =~ ^[0-9]+$ ]]; then
+              echo "Canceling unfinished COPR build ${build_id} after pipeline failure."
+              copr-cli cancel "${build_id}" || true
+            fi
+          done
 
   publish:
     name: Publish verified release assets and commit SPEC
