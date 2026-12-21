@@ -1,87 +1,66 @@
 #!/usr/bin/env python3
-"""Regression tests for the Bun RPM changelog generator."""
+"""Tests for GitHub-derived RPM changelog generation."""
 
 from __future__ import annotations
 
-import subprocess
+import datetime as dt
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATOR = ROOT / "scripts" / "generate-rpm-changelog.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+import generate_rpm_changelog as changelog
 
 
-class ChangelogGeneratorTests(unittest.TestCase):
-    def run_generator(self, root: Path, version: str) -> str:
-        spec = root / "bun.spec"
-        notes = root / "packaging" / "changelogs"
-        output = root / "out" / "bun.spec"
-        result = subprocess.run(
-            [
-                sys.executable,
-                str(GENERATOR),
-                "--version",
-                version,
-                "--release-date",
-                "2026-12-21",
-                "--spec",
-                str(spec),
-                "--changelog-dir",
-                str(notes),
-                "--output",
-                str(output),
-            ],
-            check=True,
-            text=True,
-            capture_output=True,
-        )
-        return output.read_text(encoding="utf-8")
-
-    def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
-        (self.root / "packaging" / "changelogs").mkdir(parents=True)
-        (self.root / "bun.spec").write_text(
-            "Name: bun\nVersion: %{bun_version}\nRelease: %autorelease\n"
-            "%description\nBun\n%changelog\n%autochangelog\n",
-            encoding="utf-8",
-        )
-        (self.root / "packaging" / "changelogs" / "1.5.0.txt").write_text(
-            "Upstream-Release-Date: 2026-12-18\n\n"
-            "Bun 1.5 upstream note\n- Preserved upstream bullet\n",
-            encoding="utf-8",
+class ChangelogTests(unittest.TestCase):
+    def test_commit_filter_excludes_internal_work(self):
+        self.assertIsNone(changelog.useful_subject("test: fix flaky fetch test (#123)"))
+        self.assertIsNone(changelog.useful_subject("mordant: remove unsafe pointer (#123)"))
+        self.assertEqual(
+            changelog.useful_subject("Bun.serve: fix duplicate content headers (#123)"),
+            "Bun.serve: fix duplicate content headers",
         )
 
-    def tearDown(self) -> None:
-        self.temp.cleanup()
+    def test_render_uses_github_commit_messages_and_groups(self):
+        commits = [
+            {"sha": "abcdef012345", "commit": {"message": "Bun.serve: fix duplicate headers (#2)"}},
+            {"sha": "123456789abc", "commit": {"message": "Add support for URLPattern search params (#1)"}},
+            {"sha": "fedcba987654", "commit": {"message": "test: add regression coverage (#3)"}},
+            {"sha": "aabbccddeeff", "commit": {"message": "Speed up package resolution (#4)"}},
+        ]
+        entry = changelog.render_entry("1.5.0", dt.date(2026, 12, 18), commits)
+        self.assertIn("Fri Dec 18 2026", entry)
+        self.assertIn("Features and improvements", entry)
+        self.assertIn("Bug fixes", entry)
+        self.assertIn("Performance", entry)
+        self.assertIn("Bun.serve: fix duplicate headers", entry)
+        self.assertNotIn("regression coverage", entry)
 
-    def test_versions_are_newest_first_and_notes_are_preserved(self) -> None:
-        (self.root / "packaging" / "changelogs" / "1.6.0.txt").write_text(
-            "Upstream-Release-Date: 2026-12-20\n\n"
-            "Bun 1.6 upstream note\n- New feature\n",
-            encoding="utf-8",
+    def test_updates_spec_and_preserves_previous_changelog(self):
+        source = (
+            "Name: bun\nVersion: %{bun_version}\nRelease: 1%{?dist}\n"
+            "%description\nBun\n%changelog\n"
+            "* Mon Dec 14 2026 Packager - 1.4.5-1\n- Previous entry\n"
         )
-        generated = self.run_generator(self.root, "1.6.0")
-        self.assertIn("Version:        1.6.0", generated)
-        self.assertIn("Release:        1%{?dist}", generated)
-        self.assertNotIn("%autorelease", generated)
-        self.assertNotIn("%autochangelog", generated)
-        self.assertLess(generated.index("- 1.6.0-1"), generated.index("- 1.5.0-1"))
-        self.assertIn("  - New feature", generated)
-        self.assertIn("  - Preserved upstream bullet", generated)
-        self.assertIn("Ehab El-Gedawy <ehabsas@gmail.com>", generated)
+        entry = "* Fri Dec 18 2026 Packager - 1.5.0-1\n- New upstream changes"
+        result = changelog.update_spec(source, "1.5.0", entry)
+        self.assertIn("Version:        1.5.0", result)
+        self.assertLess(result.index("1.5.0-1"), result.index("1.4.5-1"))
+        self.assertIn("- Previous entry", result)
+        self.assertEqual(changelog.update_spec(result, "1.5.0", entry), result)
 
-    def test_missing_notes_are_explicit(self) -> None:
-        generated = self.run_generator(self.root, "1.7.0")
-        self.assertIn("1.7.0-1", generated)
-        self.assertIn("summary is not available locally", generated)
-        self.assertIn("bun-v1.7.0", generated)
+    def test_fails_if_no_user_facing_changes(self):
+        with self.assertRaises(RuntimeError):
+            changelog.render_entry(
+                "1.5.0",
+                dt.date(2026, 12, 18),
+                [{"commit": {"message": "test: update fixtures"}}],
+            )
 
-    def test_invalid_version_is_rejected(self) -> None:
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.run_generator(self.root, "latest")
+    def test_missing_changelog_section_is_rejected(self):
+        with self.assertRaises(ValueError):
+            changelog.update_spec("Name: bun\n", "1.5.0", "entry")
 
 
 if __name__ == "__main__":
