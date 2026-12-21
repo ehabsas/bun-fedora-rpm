@@ -414,21 +414,6 @@ jobs:
             --interval 30 \
             --publish-timeout 1200
 
-      - name: Cancel remaining COPR builds if monitoring fails
-        if: failure()
-        env:
-          X86_BUILD_ID: ${{ needs.submit-copr.outputs.x86_build_id }}
-          ARM_BUILD_ID: ${{ needs.submit-copr.outputs.arm_build_id }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          for build_id in "${X86_BUILD_ID}" "${ARM_BUILD_ID}"; do
-            if [[ "${build_id}" =~ ^[0-9]+$ ]]; then
-              echo "Canceling unfinished COPR build ${build_id} after pipeline failure."
-              copr-cli cancel "${build_id}" || true
-            fi
-          done
-
   publish:
     name: Publish verified release assets and commit SPEC
     needs: [resolve, prepare, build, monitor-copr]
