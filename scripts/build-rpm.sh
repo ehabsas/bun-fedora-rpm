@@ -85,11 +85,15 @@ if [[ ! -f /work/bun.spec || ! -f /work/scripts/generate-rpm-changelog.py ]]; th
 fi
 
 SPEC_FILE="${TOPDIR}/SPECS/bun.spec"
-python3 /work/scripts/generate-rpm-changelog.py \
-  --version "${VERSION}" \
-  --spec /work/bun.spec \
-  --output "${SPEC_FILE}" \
-  ${GITHUB_TOKEN:+--token "${GITHUB_TOKEN}"}
+GENERATOR_ARGS=(
+  --version "${VERSION}"
+  --spec /work/bun.spec
+  --output "${SPEC_FILE}"
+)
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  GENERATOR_ARGS+=(--token "${GITHUB_TOKEN}")
+fi
+python3 /work/scripts/generate-rpm-changelog.py "${GENERATOR_ARGS[@]}"
 
 if [[ ! -s "${SPEC_FILE}" ]]; then
   echo "Changelog generator did not produce a processed SPEC file." >&2
