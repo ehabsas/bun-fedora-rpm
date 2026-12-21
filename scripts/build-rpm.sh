@@ -149,7 +149,7 @@ if [[ "${MAKE_SRPM}" == "true" ]]; then
     find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -print
     exit 1
   fi
-  cp "${SRPMS[0]}" /work/dist/
+  cp "${SRPMS[0]}" "/work/dist/bun-${VERSION}-1.${ARCH}.src.rpm"
 
   # Verify that the source RPM contains the same expanded changelog.
   rpm -qp --changelog "${SRPMS[0]}" > "${WORK}/srpm-changelog.txt"
