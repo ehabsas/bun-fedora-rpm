@@ -76,8 +76,9 @@ curl --fail --show-error --location --retry 3 \
 
 test -s "${TOPDIR}/SOURCES/LICENSE"
 
-# Generate the RPM changelog from versioned upstream notes committed to the repo.
-# This is deterministic and does not depend on Git history or rpmautospec.
+# Fetch the actual upstream GitHub release/commit history and render its changelog.
+# The generator fails closed if it cannot prove a complete commit range or extract
+# meaningful user-facing changes.
 if [[ ! -f /work/bun.spec || ! -f /work/scripts/generate-rpm-changelog.py ]]; then
   echo "Expected bun.spec and scripts/generate-rpm-changelog.py at /work." >&2
   exit 1
@@ -87,8 +88,8 @@ SPEC_FILE="${TOPDIR}/SPECS/bun.spec"
 python3 /work/scripts/generate-rpm-changelog.py \
   --version "${VERSION}" \
   --spec /work/bun.spec \
-  --changelog-dir /work/packaging/changelogs \
-  --output "${SPEC_FILE}"
+  --output "${SPEC_FILE}" \
+  ${GITHUB_TOKEN:+--token "${GITHUB_TOKEN}"}
 
 if [[ ! -s "${SPEC_FILE}" ]]; then
   echo "Changelog generator did not produce a processed SPEC file." >&2
@@ -170,6 +171,6 @@ fi
     printf 'Upstream binary archive: %s\n' "${ASSET}"
     printf 'Upstream SHA256: %s\n' "${EXPECTED_DIGEST#sha256:}"
     printf 'Build method: rpmbuild; upstream binary repackaging; no bun build\n'
-    printf 'Changelog: versioned upstream release notes from packaging/changelogs\n'
+    printf 'Changelog: GitHub Releases + Compare/Commits API\n'
   } > "metadata-${FEDORA_VERSION}-${ARCH}.txt"
 )
