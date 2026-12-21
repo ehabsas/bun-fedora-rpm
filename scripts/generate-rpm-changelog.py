@@ -1,136 +1,223 @@
 #!/usr/bin/env python3
-"""Generate a deterministic RPM changelog from checked-in upstream release notes."""
+"""Build an RPM changelog from the official Bun GitHub release and commit history."""
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import re
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-
+API = "https://api.github.com"
+REPO = "oven-sh/bun"
 PACKAGER = "Ehab El-Gedawy <ehabsas@gmail.com>"
-VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:[-.]([0-9A-Za-z.-]+))?$")
-DATE_RE = re.compile(r"^Upstream-Release-Date:\s*(\d{4}-\d{2}-\d{2})\s*$")
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$")
+SKIP = re.compile(
+    r"^(?:test|tests|ci|build|docs?|chore|refactor|style|format|lint|"
+    r"deps?|vendor|bench|benchmark|types|typing|mordant|unsafe|"
+    r"remove .*unsafe|replace .*flags|bump webkit)\s*[:(]",
+    re.IGNORECASE,
+)
+INTERNAL = re.compile(
+    r"\b(?:test|tests|flaky|benchmark|benchmarks|lint|format|formatter|"
+    r"refactor|internal|unsafe|mordant|webkit|compiler internals|"
+    r"dead code|unused code|code cleanup|cleanup|CI)\b",
+    re.IGNORECASE,
+)
+USER_FACING = re.compile(
+    r"\b(?:fix|fixed|fixes|bug|crash|regression|feature|feat|add|adds|"
+    r"added|support|supports|improve|improves|improved|speed|faster|"
+    r"performance|allow|allows|prevent|prevents|handle|handles|"
+    r"correct|preserve|preserves|reject|rejects|resolve|resolves|"
+    r"implement|implements|enable|enables|disable|disables|"
+    r"change|changes|update|updates)\b",
+    re.IGNORECASE,
+)
 
 
-def version_key(value: str) -> tuple:
-    match = VERSION_RE.fullmatch(value)
-    if not match:
-        raise ValueError(f"Invalid changelog version filename: {value!r}")
-    major, minor, patch = (int(match.group(i)) for i in range(1, 4))
-    suffix = match.group(4) or ""
-    # Stable releases sort after prereleases of the same numeric version.
-    return major, minor, patch, (1, "") if not suffix else (0, suffix)
+def api_get(path: str, token: str | None = None):
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "bun-fedora-rpm-changelog",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{API}{path}", headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:1000]
+        raise RuntimeError(f"GitHub API {path} returned HTTP {exc.code}: {detail}") from exc
 
 
-def read_release(path: Path) -> tuple[dt.date | None, list[str]]:
-    text = path.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    release_date = None
-    if lines:
-        match = DATE_RE.fullmatch(lines[0])
-        if match:
-            release_date = dt.date.fromisoformat(match.group(1))
-            lines = lines[1:]
-            if lines and not lines[0].strip():
-                lines = lines[1:]
-    return release_date, lines
+def release_history(version: str, token: str | None):
+    tag = f"bun-v{version}"
+    release = api_get(f"/repos/{REPO}/releases/tags/{tag}", token)
+    if release.get("draft") or release.get("prerelease"):
+        raise RuntimeError(f"{tag} is not a published stable release")
+    releases = api_get(f"/repos/{REPO}/releases?per_page=100", token)
+    stable = [
+        item for item in releases
+        if not item.get("draft") and not item.get("prerelease")
+        and str(item.get("tag_name", "")).startswith("bun-v")
+    ]
+    stable.sort(key=lambda item: item.get("published_at") or "", reverse=True)
+    index = next((i for i, item in enumerate(stable) if item.get("tag_name") == tag), None)
+    if index is None:
+        raise RuntimeError(f"Could not locate {tag} in GitHub release history")
+    if index + 1 >= len(stable):
+        raise RuntimeError(f"No previous stable Bun release found before {tag}")
+    previous = stable[index + 1]
+    published = release.get("published_at")
+    if not published:
+        raise RuntimeError(f"GitHub release {tag} has no published_at date")
+    release_date = dt.datetime.fromisoformat(published.replace("Z", "+00:00")).date()
+    return tag, previous["tag_name"], release_date
 
 
-def rpm_lines(lines: list[str]) -> list[str]:
-    # Preserve the upstream note text and its ordering; indent it under the
-    # RPM entry instead of interpreting or shortening Markdown content.
-    return [f"  {line}" if line else "  " for line in lines]
+def commits_between(previous_tag: str, tag: str, token: str | None):
+    compare = api_get(f"/repos/{REPO}/compare/{previous_tag}...{tag}", token)
+    if compare.get("status") not in {"ahead", "diverged"}:
+        raise RuntimeError(
+            f"Unexpected GitHub compare status for {previous_tag}...{tag}: "
+            f"{compare.get('status')!r}"
+        )
+    base = (compare.get("merge_base_commit") or {}).get("sha")
+    head = (compare.get("commits") or [{}])[-1].get("sha")
+    if not base or not head:
+        raise RuntimeError("GitHub compare response did not contain merge-base/head commits")
+
+    # The compare endpoint limits its embedded commit list. Walk the commits
+    # endpoint backwards from the release tag until the exact merge base.
+    collected = []
+    found_base = False
+    for page in range(1, 101):
+        page_items = api_get(
+            f"/repos/{REPO}/commits?sha={tag}&per_page=100&page={page}", token
+        )
+        if not page_items:
+            break
+        for item in page_items:
+            if item.get("sha") == base:
+                found_base = True
+                break
+            collected.append(item)
+        if found_base:
+            break
+    if not found_base:
+        raise RuntimeError(
+            f"Could not reach compare merge base {base} while paging {tag}; "
+            "refusing to publish an incomplete changelog"
+        )
+    if not collected:
+        raise RuntimeError(f"No commits found between {previous_tag} and {tag}")
+    return collected, base
+
+
+def useful_subject(message: str) -> str | None:
+    subject = (message or "").splitlines()[0].strip()
+    if not subject or subject.lower().startswith(("merge ", "revert ")):
+        return None
+    if SKIP.search(subject):
+        return None
+    # Exclude obvious implementation-only maintenance even when it has a PR.
+    if INTERNAL.search(subject) and not re.search(
+        r"\b(?:fix|crash|regression|security|vulnerability)\b", subject, re.I
+    ):
+        return None
+    if not USER_FACING.search(subject):
+        return None
+    subject = re.sub(r"\s+\(#\d+\)$", "", subject).strip()
+    subject = re.sub(r"\s+", " ", subject)
+    return subject[:240]
+
+
+def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> str:
+    groups = {"Features and improvements": [], "Bug fixes": [], "Performance": []}
+    seen = set()
+    for commit in commits:  # GitHub commits API returns newest first.
+        data = commit.get("commit", {})
+        subject = useful_subject(data.get("message", ""))
+        if not subject:
+            continue
+        key = subject.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if re.search(r"\b(?:fix|bug|crash|regression|reject|prevent)\b", subject, re.I):
+            section = "Bug fixes"
+        elif re.search(r"\b(?:perf|performance|faster|speed|optimis|optimis|reduce latency)\b", subject, re.I):
+            section = "Performance"
+        else:
+            section = "Features and improvements"
+        sha = commit.get("sha", "")
+        short = sha[:7] if sha else ""
+        groups[section].append(f"- {subject}" + (f" ({short})" if short else ""))
+
+    meaningful = sum(map(len, groups.values()))
+    if meaningful == 0:
+        raise RuntimeError(
+            f"No confidently user-facing commits could be extracted for Bun {version}; "
+            "refusing to create a generic or fabricated changelog entry"
+        )
+    lines = [f"* {release_date.strftime('%a %b %d %Y')} {PACKAGER} - {version}-1"]
+    for section, bullets in groups.items():
+        if bullets:
+            lines.append(f"- {section}:")
+            lines.extend(f"  {bullet}" for bullet in bullets)
+    lines.append(f"- Source: https://github.com/{REPO}/compare/previous...bun-v{version}")
+    return "\n".join(lines)
+
+
+def update_spec(spec_text: str, version: str, entry: str) -> str:
+    if not VERSION_RE.fullmatch(version):
+        raise ValueError(f"Invalid Bun version: {version}")
+    if spec_text.count("%changelog") != 1:
+        raise ValueError("Expected exactly one %changelog section in bun.spec")
+    spec_text, count = re.subn(
+        r"(?m)^Version:\s+.*$", f"Version:        {version}", spec_text, count=1
+    )
+    if count != 1:
+        raise ValueError("Could not find exactly one Version field in bun.spec")
+    changelog_at = spec_text.index("%changelog") + len("%changelog")
+    old = spec_text[changelog_at:].lstrip("\n")
+    if re.search(rf"(?m)^\* .* - {re.escape(version)}-1$", old):
+        return spec_text
+    old = re.sub(r"(?m)^\s*# Generated at build time.*\n?", "", old)
+    new_tail = "\n" + entry + ("\n\n" + old.rstrip() if old.strip() else "") + "\n"
+    return spec_text[:changelog_at] + new_tail
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
     parser.add_argument("--spec", required=True, type=Path)
-    parser.add_argument("--changelog-dir", type=Path, default=Path("packaging/changelogs"))
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--release-date", type=dt.date.fromisoformat, default=None)
+    parser.add_argument("--token", default=None)
     args = parser.parse_args()
-
-    version_key(args.version)
-    if not args.spec.is_file():
-        raise SystemExit(f"SPEC file not found: {args.spec}")
-
-    release_files = sorted(
-        args.changelog_dir.glob("*.txt"),
-        key=lambda path: version_key(path.stem),
-        reverse=True,
-    )
-    releases = []
-    for path in release_files:
-        release_version = path.stem
-        release_date, notes = read_release(path)
-        if release_date is None:
-            raise SystemExit(
-                f"{path} must start with Upstream-Release-Date: YYYY-MM-DD."
-            )
-        if version_key(release_version) <= version_key(args.version):
-            releases.append((release_version, release_date, notes))
-
-    if not any(item[0] == args.version for item in releases):
-        release_date = args.release_date or dt.datetime.now(dt.timezone.utc).date()
-        releases.insert(0, (args.version, release_date, []))
-
-    today = dt.datetime.now(dt.timezone.utc).date()
-    output = args.spec.read_text(encoding="utf-8")
-    if output.count("%changelog") != 1:
-        raise SystemExit("Expected exactly one %changelog section in bun.spec.")
-
-    entries: list[str] = []
-    for release_version, release_date, notes in releases:
-        entry_date = release_date or today
-        date_label = entry_date.strftime("%a %b %d %Y")
-        entries.extend([
-            f"* {date_label} {PACKAGER} - {release_version}-1",
-            f"- Update Bun to {release_version}.",
-            "- Package the upstream release for Fedora (x86_64 and aarch64).",
-        ])
-        if notes:
-            entries.append("- Upstream release notes:")
-            entries.extend(rpm_lines(notes))
-        else:
-            entries.append(
-                f"- Upstream release summary is not available locally; add the complete notes to "
-                f"{args.changelog_dir}/{release_version}.txt "
-                f"(upstream: https://bun.com/blog/release-notes/bun-v{release_version})."
-            )
-        entries.append("")
-
-    generated = output[: output.index("%changelog")] + "%changelog\n" + "\n".join(entries).rstrip() + "\n"
-    generated = re.sub(
-        r"(?m)^Version:\s+.*$",
-        f"Version:        {args.version}",
-        generated,
-        count=1,
-    )
-    generated = re.sub(
-        r"(?m)^Release:\s+.*$",
-        "Release:        1%{?dist}",
-        generated,
-        count=1,
-    )
-
-    if not re.search(r"(?m)^Version:\s+" + re.escape(args.version) + r"$", generated):
-        raise SystemExit("Failed to set the requested SPEC Version.")
-    if not re.search(r"(?m)^Release:\s+1%\{\?dist\}$", generated):
-        raise SystemExit("Failed to set the fixed Fedora RPM Release.")
-    if "%autochangelog" in generated or "%autorelease" in generated:
-        raise SystemExit("Generated SPEC still contains an rpmautospec macro.")
-
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(generated, encoding="utf-8")
-    print(f"Generated changelog for {len(releases)} upstream release(s):")
-    for release_version, _, _ in releases:
-        print(f"  - {release_version}")
-    return 0
+    try:
+        tag, previous, release_date = release_history(args.version, args.token)
+        commits, base = commits_between(previous, tag, args.token)
+        entry = render_entry(args.version, release_date, commits)
+        original = args.spec.read_text(encoding="utf-8")
+        updated = update_spec(original, args.version, entry)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(updated, encoding="utf-8")
+        print(
+            f"Updated bun.spec for {tag}: {len(commits)} commits scanned, "
+            f"merge base {base}, release date {release_date}."
+        )
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"changelog generation failed: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
