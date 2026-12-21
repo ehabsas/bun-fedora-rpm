@@ -336,13 +336,7 @@ jobs:
   copr:
     name: Publish the existing GitHub Release to COPR
     needs: [resolve, publish]
-    if: >-
-      always() &&
-      needs.resolve.result == 'success' &&
-      (
-        needs.resolve.outputs.should_build == 'false' ||
-        needs.publish.result == 'success'
-      )
+    if: needs.resolve.outputs.should_build == 'true' && needs.publish.result == 'success'
     uses: ./.github/workflows/copr-publish.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
