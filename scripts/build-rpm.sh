@@ -153,7 +153,7 @@ if [[ "${MAKE_SRPM}" == "true" ]]; then
     exit 1
   fi
   if grep -qE '%autochangelog|%autorelease' "${WORK}/srpm-changelog.txt"; then
-    echo "SRPM changelog verification failed: unresolved rpmautospec macro remains." >&2
+    echo "SRPM changelog verification failed: unresolved RPM changelog macro remains." >&2
     exit 1
   fi
   cp "${WORK}/srpm-changelog.txt" "/work/dist/changelog-${FEDORA_VERSION}-${ARCH}.txt"
