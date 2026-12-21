@@ -1,6 +1,14 @@
 name: Validate RPM changelog
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "bun.spec"
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/**"
   pull_request:
     paths:
       - "bun.spec"
