@@ -150,7 +150,7 @@ def main() -> int:
             if last_status.get(chroot) != status:
                 print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
                 last_status[chroot] = status
-            if not is_terminal(status)
+            if not is_terminal(status):
                 all_terminal = False
 
         if all_terminal:
