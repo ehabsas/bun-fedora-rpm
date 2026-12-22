@@ -65,6 +65,12 @@ if [[ "${#SRPMS[@]}" -ne 1 ]]; then
   find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -print
   exit 1
 fi
+rpm -qpl "${SRPMS[0]}" > "${TOPDIR}/srpm-files.txt"
+grep -q "bun-${VERSION}-source.tar.gz" "${TOPDIR}/srpm-files.txt"
+if grep -Eq 'bun-linux-(x64|aarch64)\\.zip|bun-bootstrap' "${TOPDIR}/srpm-files.txt"; then
+  echo "SRPM must not redistribute a prebuilt Bun bootstrap executable." >&2
+  exit 1
+fi
 install -m 0644 "${SRPMS[0]}" "/work/dist/bun-${VERSION}-1.fc44.src.rpm"
 
 rpm -qp --changelog "${SRPMS[0]}" > "${TOPDIR}/srpm-changelog.txt"
