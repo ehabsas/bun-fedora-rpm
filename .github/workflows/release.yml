@@ -189,7 +189,7 @@ jobs:
         with:
           name: bun-generated-spec
           path: generated
-      - name: Build one source SRPM with both bootstrap architectures
+      - name: Build one source SRPM from the pinned Bun source
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}

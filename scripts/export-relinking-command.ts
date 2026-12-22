@@ -5,7 +5,7 @@ import { quote } from "./build/shell.ts";
 
 const input = {
   profile: "release-local",
-  overrides: { buildDir: "build/release-local" },
+  overrides: { buildDir: "build/release-local", packageManager: "npm" },
 };
 const { cfg, toolchain } = configOf(input);
 const { graph } = configure(cfg, toolchain);
@@ -70,6 +70,8 @@ chmodSync(scriptPath, 0o755);
 
 const manifest = {
   profile: "release-local",
+  packageManager: "npm",
+  nodeVersion: process.versions.node,
   sourceRoot: root,
   buildDir,
   linkedExecutable: basename(linkEdge.outputs[0]!),
@@ -82,7 +84,7 @@ const manifest = {
   strip: cfg.strip,
   llvmVersion: cfg.clangVersion,
   rustCompiler: cfg.rustc,
-  note: "Generated from Bun's configured build graph. Keep this manifest and response files together with obj/ and rust-target/.",
+  note: "Generated from Bun's configured Node/npm release-local build graph. Keep this manifest and response files together with obj/ and rust-target/.",
 };
 writeFileSync(join(buildDir, "relinking-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 

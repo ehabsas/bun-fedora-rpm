@@ -1,13 +1,5 @@
 %global debug_package %{nil}
 
-%ifarch x86_64
-%global bun_bootstrap_arch x64
-%else
-%ifarch aarch64
-%global bun_bootstrap_arch aarch64
-%endif
-%endif
-
 Name:           bun
 Version:        1.5.0
 Release:        1%{?dist}
@@ -19,12 +11,10 @@ Packager:       Ehab El-Gedawy <ehabsas@gmail.com>
 ExclusiveArch:  x86_64 aarch64
 
 Source0:        bun-%{version}-source.tar.gz
-Source1:        bun-linux-x64.zip
-Source2:        bun-linux-aarch64.zip
-Source3:        build-relinking-bundle.sh
-Source4:        export-relinking-command.ts
-Source5:        README.relinking.md
-Source6:        test-relinking-build.py
+Source1:        build-relinking-bundle.sh
+Source2:        export-relinking-command.ts
+Source3:        README.relinking.md
+Source4:        test-relinking-build.py
 
 BuildRequires:  clang23
 BuildRequires:  cmake
@@ -32,6 +22,7 @@ BuildRequires:  curl
 BuildRequires:  gcc-c++
 BuildRequires:  git
 BuildRequires:  golang
+BuildRequires:  gzip
 BuildRequires:  libatomic-static
 BuildRequires:  libicu-devel
 BuildRequires:  libstdc++-static
@@ -43,7 +34,6 @@ BuildRequires:  pkgconf-pkg-config
 BuildRequires:  python3
 BuildRequires:  sed
 BuildRequires:  tar
-BuildRequires:  unzip
 BuildRequires:  which
 BuildRequires:  llvm23
 BuildRequires:  zstd
@@ -64,21 +54,54 @@ and commands needed to relink Bun after modifying LGPL-covered components.
 
 %prep
 %setup -q -n bun-%{version}-source
-install -Dpm0755 %{SOURCE3} scripts/build-relinking-bundle.sh
-install -Dpm0644 %{SOURCE4} scripts/export-relinking-command.ts
-install -Dpm0644 %{SOURCE5} README.relinking.md
-install -Dpm0644 %{SOURCE6} scripts/test-relinking-build.py
+install -Dpm0755 %{SOURCE1} scripts/build-relinking-bundle.sh
+install -Dpm0644 %{SOURCE2} scripts/export-relinking-command.ts
+install -Dpm0644 %{SOURCE3} README.relinking.md
+install -Dpm0644 %{SOURCE4} scripts/test-relinking-build.py
 
 %build
 set -Eeuo pipefail
 
-BOOTSTRAP_DIR="%{_builddir}/bun-bootstrap"
-mkdir -p "${BOOTSTRAP_DIR}"
-unzip -q "%{SOURCE1}" -d "${BOOTSTRAP_DIR}"
-unzip -q "%{SOURCE2}" -d "${BOOTSTRAP_DIR}"
-BOOTSTRAP_BIN="${BOOTSTRAP_DIR}/bun-linux-%{bun_bootstrap_arch}/bun"
-test -x "${BOOTSTRAP_BIN}"
-export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
+# Use the exact Node.js version and checksums pinned by this Bun source tree.
+read -r NODE_VERSION NODE_SHA256 NODE_ARCH < <(python3 - <<'PY'
+import re
+from pathlib import Path
+
+source = Path("scripts/build/ci-images/spec.ts").read_text(encoding="utf-8")
+start = source.index("nodejs: {")
+end = source.index("\n  },", start)
+block = source[start:end]
+version = re.search(r'version: "([^"]+)"', block).group(1)
+rpm_arch = "%{_arch}"
+if rpm_arch == "x86_64":
+    key, node_arch = "linux-x64", "x64"
+elif rpm_arch == "aarch64":
+    key, node_arch = "linux-aarch64", "arm64"
+else:
+    raise SystemExit(f"Unsupported architecture: {rpm_arch}")
+sha = re.search(rf'"{re.escape(key)}": "([0-9a-f]{{64}})"', block).group(1)
+print(version, sha, node_arch)
+PY
+)
+
+NODE_TARBALL="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz"
+NODE_URL="https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TARBALL}"
+NODE_TMP="%{_builddir}/${NODE_TARBALL}"
+curl --fail --show-error --location --retry 3 "${NODE_URL}" --output "${NODE_TMP}"
+printf '%s  %s\n' "${NODE_SHA256}" "${NODE_TMP}" | sha256sum --check -
+tar -xzf "${NODE_TMP}" -C "%{_builddir}"
+NODE_DIR="%{_builddir}/node-v${NODE_VERSION}-linux-${NODE_ARCH}"
+
+# Bun's build graph asks for a 'bun' command for its fetch CLI. In npm/Node
+# mode, this wrapper runs those TypeScript build tools on the pinned Node.js.
+NODE_HOME="%{_builddir}/node-home"
+WRAPPER_DIR="${NODE_HOME}/.bun/bin"
+mkdir -p "${WRAPPER_DIR}"
+printf '#!/usr/bin/env bash\nexec "%s" --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$@"\n' \
+    "${NODE_DIR}/bin/node" > "${WRAPPER_DIR}/bun"
+chmod 0755 "${WRAPPER_DIR}/bun"
+export HOME="${NODE_HOME}"
+export PATH="${WRAPPER_DIR}:${NODE_DIR}/bin:${PATH}"
 
 export CARGO_HOME="%{_builddir}/.cargo"
 export RUSTUP_HOME="%{_builddir}/.rustup"
@@ -90,9 +113,14 @@ test -n "${RUST_TOOLCHAIN}"
 rustup toolchain install "${RUST_TOOLCHAIN}" --profile minimal --component rust-src --no-self-update
 export RUSTUP_TOOLCHAIN="${RUST_TOOLCHAIN}"
 
+WEBKIT_PIN="$(sed -nE 's/^[[:space:]]*export const WEBKIT_VERSION = "([^"]+)";.*/\1/p' scripts/build/deps/webkit.ts)"
+test -n "${WEBKIT_PIN}"
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
-bun sync-webkit-source
-bun run build:release:local
+git -C vendor/WebKit fetch --tags origin
+git -C vendor/WebKit checkout --detach "${WEBKIT_PIN}"
+
+node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+    scripts/build.ts --profile=release-local --build-dir=build/release-local --package-manager=npm
 bun scripts/export-relinking-command.ts
 python3 scripts/test-relinking-build.py
 scripts/build-relinking-bundle.sh "%{_builddir}/bun-relinking-bundle.tar.zst"
