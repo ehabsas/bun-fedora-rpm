@@ -12,7 +12,7 @@ Name:           bun
 Version:        1.5.0
 Release:        1%{?dist}
 Summary:        Fast JavaScript runtime, package manager, bundler and test runner
-License:        MIT AND LGPL-2.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND IJG AND ISC AND LGPL-2.1-or-later AND Zlib AND Apache-2.0 WITH LLVM-exception
+License:        MIT AND LGPL-2.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND IJG AND ISC AND LGPL-2.1-only AND Zlib AND Apache-2.0 WITH LLVM-exception
 URL:            https://bun.sh/
 Packager:       Ehab El-Gedawy <ehabsas@gmail.com>
 

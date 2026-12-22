@@ -17,6 +17,11 @@ jobs:
   submit:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Enforce LGPL relinking compliance gate
+        run: scripts/check-relinking-status.sh
       - name: Download the one SRPM
         env:
           GH_TOKEN: ${{ github.token }}

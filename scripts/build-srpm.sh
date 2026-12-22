@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# The current upstream prebuilt archive cannot satisfy Bun's documented
+# LGPL-2 static-linking relink requirement. Fail closed until verified.
+"$(dirname "${BASH_SOURCE[0]}")/check-relinking-status.sh"
+
 VERSION="${1:?Usage: build-srpm.sh VERSION}"
 if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
   echo "Invalid Bun version: ${VERSION}" >&2
