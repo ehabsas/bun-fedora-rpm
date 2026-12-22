@@ -88,7 +88,7 @@ jobs:
             --workdir /work \
             --env VERSION="${VERSION}" \
             --env FEDORA_VERSION="${FEDORA_VERSION}" \
-            fedora:${FEDORA_VERSION} bash -lc '
+            "fedora:${FEDORA_VERSION}" bash -lc '
               set -Eeuo pipefail
               SRPM="$(find /work/srpms -maxdepth 1 -type f -name "*.src.rpm" -print -quit)"
               DEP_TOPDIR="/work/.rpm-build/depquery"
