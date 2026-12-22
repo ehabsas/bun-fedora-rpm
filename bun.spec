@@ -117,46 +117,47 @@ LLVM_ROOT=/usr
 if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     LLVM_RPM_DIR="%{_builddir}/llvm23-rpms"
     LLVM_EXTRACT_DIR="%{_builddir}/llvm23-extract"
-    LLVM_BIN_DIR="\${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/bin"
-    mkdir -p "\${LLVM_RPM_DIR}" "\${LLVM_EXTRACT_DIR}"
+    LLVM_BIN_DIR="${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/bin"
+    mkdir -p "${LLVM_RPM_DIR}" "${LLVM_EXTRACT_DIR}"
 
     dnf -y download --releasever=45 --resolve \
-        --downloaddir="\${LLVM_RPM_DIR}" clang llvm lld
+        --downloaddir="${LLVM_RPM_DIR}" clang llvm lld
 
     shopt -s nullglob
-    LLVM_RPMS=("\${LLVM_RPM_DIR}"/*.rpm)
-    if [[ "\${#LLVM_RPMS[@]}" -eq 0 ]]; then
+    LLVM_RPMS=("${LLVM_RPM_DIR}"/*.rpm)
+    if [[ "${#LLVM_RPMS[@]}" -eq 0 ]]; then
         echo "Failed to download Fedora 45 LLVM 23 RPMs." >&2
         exit 1
     fi
-    for llvm_rpm in "\${LLVM_RPMS[@]}"; do
-        rpm2cpio "\${llvm_rpm}" | (
-            cd "\${LLVM_EXTRACT_DIR}"
+    for llvm_rpm in "${LLVM_RPMS[@]}"; do
+        rpm2cpio "${llvm_rpm}" | (
+            cd "${LLVM_EXTRACT_DIR}"
             cpio --extract --make-directories --quiet --no-absolute-filenames
         )
     done
 
-    test -x "\${LLVM_BIN_DIR}/clang"
-    LLVM_ROOT="\${LLVM_EXTRACT_DIR}/toolchain"
-    mkdir -p "\${LLVM_ROOT}/bin"
-    for llvm_tool in "\${LLVM_BIN_DIR}"/*; do
-        [[ -x "\${llvm_tool}" ]] || continue
-        ln -sfn "\${llvm_tool}" "\${LLVM_ROOT}/bin/$(basename "\${llvm_tool}")"
+    test -x "${LLVM_BIN_DIR}/clang"
+    LLVM_ROOT="${LLVM_EXTRACT_DIR}/toolchain"
+    mkdir -p "${LLVM_ROOT}/bin" "${LLVM_ROOT}/lib"
+    ln -sfn "${LLVM_EXTRACT_DIR}/usr/lib64/clang" "${LLVM_ROOT}/lib/clang"
+    for llvm_tool in "${LLVM_BIN_DIR}"/*; do
+        [[ -x "${llvm_tool}" ]] || continue
+        ln -sfn "${llvm_tool}" "${LLVM_ROOT}/bin/$(basename "${llvm_tool}")"
     done
-    export LD_LIBRARY_PATH="\${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/lib:\${LLVM_EXTRACT_DIR}/usr/lib64:\${LD_LIBRARY_PATH:-}"
-    export PATH="\${LLVM_ROOT}/bin:\${PATH}"
+    export LD_LIBRARY_PATH="${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/lib:${LLVM_EXTRACT_DIR}/usr/lib64:${LD_LIBRARY_PATH:-}"
+    export PATH="${LLVM_ROOT}/bin:${PATH}"
 fi
 
-export BUN_TOOLCHAIN_LLVM="\${LLVM_ROOT}"
-CLANG_LLVM_MAJOR="$(clang --version | sed -n '1s/.*version \\([0-9][0-9]*\\).*/\\1/p')"
-RUST_LLVM_MAJOR="$(rustc --version --verbose | sed -n 's/^LLVM version: \\([0-9][0-9]*\\).*/\\1/p')"
-if [[ "\${CLANG_LLVM_MAJOR}" != "23" || "\${RUST_LLVM_MAJOR}" != "23" ]]; then
-    printf 'Bun requires matching LLVM 23 toolchains; clang=%s rustc=%s\\n' \
-        "\${CLANG_LLVM_MAJOR:-unknown}" "\${RUST_LLVM_MAJOR:-unknown}" >&2
+export BUN_TOOLCHAIN_LLVM="${LLVM_ROOT}"
+CLANG_LLVM_MAJOR="$(clang --version | sed -n '1s/.*version \([0-9][0-9]*\).*/\1/p')"
+RUST_LLVM_MAJOR="$(rustc --version --verbose | sed -n 's/^LLVM version: \([0-9][0-9]*\).*/\1/p')"
+if [[ "${CLANG_LLVM_MAJOR}" != "23" || "${RUST_LLVM_MAJOR}" != "23" ]]; then
+    printf 'Bun requires matching LLVM 23 toolchains; clang=%s rustc=%s\n' \
+        "${CLANG_LLVM_MAJOR:-unknown}" "${RUST_LLVM_MAJOR:-unknown}" >&2
     exit 1
 fi
-printf 'Verified matching toolchain majors: clang LLVM %s, rustc LLVM %s\\n' \
-    "\${CLANG_LLVM_MAJOR}" "\${RUST_LLVM_MAJOR}"
+printf 'Verified matching toolchain majors: clang LLVM %s, rustc LLVM %s\n' \
+    "${CLANG_LLVM_MAJOR}" "${RUST_LLVM_MAJOR}"
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
 bun run sync-webkit-source
