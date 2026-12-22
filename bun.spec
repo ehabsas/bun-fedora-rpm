@@ -121,7 +121,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     mkdir -p "${LLVM_RPM_DIR}" "${LLVM_EXTRACT_DIR}"
 
     dnf -y download --releasever=45 --resolve \
-        --destdir="${LLVM_RPM_DIR}" clang llvm lld
+        --destdir="${LLVM_RPM_DIR}" clang llvm lld libxml2 libicu
 
     shopt -s nullglob
     LLVM_RPMS=("${LLVM_RPM_DIR}"/*.rpm)
@@ -137,7 +137,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
         fi
         # --resolve also downloads system dependencies (including glibc).
         # Extract only native LLVM toolchain RPMs to avoid shadowing the buildroot.
-        if [[ ! "${rpm_name}" =~ ^(clang|llvm|lld)(-|$) ]]; then
+        if [[ ! "${rpm_name}" =~ ^(clang|llvm|lld|libxml2|libicu)(-|$) ]]; then
             continue
         fi
         rpm2cpio "${llvm_rpm}" | (
