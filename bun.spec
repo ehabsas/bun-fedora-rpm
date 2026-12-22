@@ -154,7 +154,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
         [[ -x "${llvm_tool}" ]] || continue
         ln -sfn "${llvm_tool}" "${LLVM_ROOT}/bin/$(basename "${llvm_tool}")"
     done
-    export LD_LIBRARY_PATH="${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/lib:${LD_LIBRARY_PATH:-}"
+    export LD_LIBRARY_PATH="${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/lib:${LLVM_EXTRACT_DIR}/usr/lib64:${LD_LIBRARY_PATH:-}"
     export PATH="${LLVM_ROOT}/bin:${PATH}"
 fi
 
