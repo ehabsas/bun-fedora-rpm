@@ -9,6 +9,12 @@ sudo dnf copr enable ehabsas/bun
 sudo dnf install bun
 ```
 
+To install the LGPL relinking materials (source, object files, and exact relink instructions):
+
+```bash
+sudo dnf install bun-relinking
+```
+
 COPR: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
 ## Release pipeline
