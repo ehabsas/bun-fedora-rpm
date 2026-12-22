@@ -121,7 +121,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     mkdir -p "${LLVM_RPM_DIR}" "${LLVM_EXTRACT_DIR}"
 
     dnf -y download --releasever=45 --resolve \
-        --downloaddir="${LLVM_RPM_DIR}" clang llvm lld
+        --destdir="${LLVM_RPM_DIR}" clang llvm lld
 
     shopt -s nullglob
     LLVM_RPMS=("${LLVM_RPM_DIR}"/*.rpm)
