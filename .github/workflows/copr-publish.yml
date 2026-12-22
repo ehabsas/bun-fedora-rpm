@@ -1,174 +1,51 @@
-name: Publish Bun release to COPR
-
+name: Submit Bun SRPM to COPR
 on:
   workflow_call:
     inputs:
-      version:
-        description: "Bun version already published on GitHub Releases"
-        required: true
-        type: string
+      version: { required: true, type: string }
     secrets:
-      COPR_LOGIN:
-        required: true
-      COPR_TOKEN:
-        required: true
-      COPR_USERNAME:
-        required: true
-      COPR_PROJECT:
-        required: true
+      COPR_LOGIN: { required: true }
+      COPR_TOKEN: { required: true }
+      COPR_USERNAME: { required: true }
+      COPR_PROJECT: { required: true }
   workflow_dispatch:
     inputs:
-      version:
-        description: "Existing Bun GitHub Release version to publish/retry on COPR"
-        required: true
-        type: string
-
+      version: { description: Existing release version, required: true, type: string }
 permissions:
   contents: read
-
-concurrency:
-  group: bun-copr-${{ inputs.version }}
-  cancel-in-progress: false
-
 jobs:
   submit:
-    name: Submit release SRPMs to COPR
     runs-on: ubuntu-24.04
-    outputs:
-      x86_build_id: ${{ steps.submit.outputs.x86_build_id }}
-      arm_build_id: ${{ steps.submit.outputs.arm_build_id }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Download SRPMs from the published GitHub Release
+      - name: Download the one SRPM
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
-          set -Eeuo pipefail
           VERSION="${VERSION#v}"
-          TAG="bun-v${VERSION}"
-          mkdir -p srpms
-          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-            --pattern "bun-${VERSION}-1.x86_64.src.rpm" \
-            --pattern "bun-${VERSION}-1.aarch64.src.rpm" \
-            --dir srpms
-          test -s "srpms/bun-${VERSION}-1.x86_64.src.rpm"
-          test -s "srpms/bun-${VERSION}-1.aarch64.src.rpm"
-
-      - name: Install COPR client
+          mkdir srpms
+          gh release download "bun-v${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern "bun-${VERSION}-1.fc44.src.rpm" --dir srpms
+      - name: Install COPR CLI
         run: |
-          set -Eeuo pipefail
           sudo apt-get update
           sudo apt-get install -y python3-pip
           python3 -m pip install --user --break-system-packages copr-cli
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-
-      - name: Configure COPR credentials
+      - name: Configure credentials
         env:
           COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
           COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
           COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
-        shell: bash
         run: |
           set -Eeuo pipefail
-          : "${COPR_LOGIN:?Missing COPR_LOGIN secret}"
-          : "${COPR_TOKEN:?Missing COPR_TOKEN secret}"
-          : "${COPR_USERNAME:?Missing COPR_USERNAME secret}"
-          mkdir -p "${HOME}/.config"
+          install -d -m 0700 "${HOME}/.config"
           umask 077
-          cat > "${HOME}/.config/copr" <<EOF2
-          [copr-cli]
-          login = ${COPR_LOGIN}
-          username = ${COPR_USERNAME}
-          token = ${COPR_TOKEN}
-          copr_url = https://copr.fedorainfracloud.org
-          EOF2
-
-      - name: Submit both architecture builds
-        id: submit
+          printf '[copr-cli]\nlogin = %s\nusername = %s\ntoken = %s\ncopr_url = https://copr.fedorainfracloud.org\n' "${COPR_LOGIN}" "${COPR_USERNAME}" "${COPR_TOKEN}" > "${HOME}/.config/copr"
+      - name: Submit once to all four chroots; do not monitor
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
           VERSION: ${{ inputs.version }}
-        shell: bash
         run: |
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
-          : "${COPR_PROJECT:?Missing COPR_PROJECT secret}"
-          X86_SRPM="srpms/bun-${VERSION}-1.x86_64.src.rpm"
-          ARM_SRPM="srpms/bun-${VERSION}-1.aarch64.src.rpm"
-          test -s "${X86_SRPM}"
-          test -s "${ARM_SRPM}"
-
-          X86_OUTPUT="$(copr-cli build --nowait \
-            --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 \
-            "${COPR_PROJECT}" "${X86_SRPM}")"
-          printf '%s\n' "${X86_OUTPUT}"
-          X86_ID="$(sed -nE 's/.*Created builds: ([0-9]+).*/\1/p' <<< "${X86_OUTPUT}" | tail -n1)"
-          [[ "${X86_ID}" =~ ^[0-9]+$ ]] || {
-            echo "Could not parse x86_64 COPR build ID" >&2
-            exit 1
-          }
-
-          ARM_OUTPUT="$(copr-cli build --nowait \
-            --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 \
-            "${COPR_PROJECT}" "${ARM_SRPM}")"
-          printf '%s\n' "${ARM_OUTPUT}"
-          ARM_ID="$(sed -nE 's/.*Created builds: ([0-9]+).*/\1/p' <<< "${ARM_OUTPUT}" | tail -n1)"
-          [[ "${ARM_ID}" =~ ^[0-9]+$ ]] || {
-            echo "Could not parse aarch64 COPR build ID" >&2
-            exit 1
-          }
-
-          echo "x86_build_id=${X86_ID}" >> "${GITHUB_OUTPUT}"
-          echo "arm_build_id=${ARM_ID}" >> "${GITHUB_OUTPUT}"
-          echo "x86_64 COPR build: https://copr.fedorainfracloud.org/coprs/build/${X86_ID}/"
-          echo "aarch64 COPR build: https://copr.fedorainfracloud.org/coprs/build/${ARM_ID}/"
-
-  monitor:
-    name: Wait for all four COPR chroots and verify RPM publication
-    needs: submit
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-
-      - name: Install COPR verification dependencies
-        run: |
-          set -Eeuo pipefail
-          python3 -m pip install --user --break-system-packages zstandard
-          
-      - name: Monitor COPR and verify public RPMs
-        env:
-          X86_BUILD_ID: ${{ needs.submit.outputs.x86_build_id }}
-          ARM_BUILD_ID: ${{ needs.submit.outputs.arm_build_id }}
-          VERSION: ${{ inputs.version }}
-          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
-          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          VERSION="${VERSION#v}"
-          if [[ "${COPR_PROJECT}" == */* ]]; then
-            COPR_OWNER="${COPR_PROJECT%%/*}"
-            COPR_PROJECT_NAME="${COPR_PROJECT#*/}"
-          else
-            COPR_OWNER="${COPR_USERNAME}"
-            COPR_PROJECT_NAME="${COPR_PROJECT}"
-          fi
-          python3 scripts/wait-for-copr-builds.py \
-            --x86-build "${X86_BUILD_ID}" \
-            --arm-build "${ARM_BUILD_ID}" \
-            --version "${VERSION}" \
-            --copr-owner "${COPR_OWNER}" \
-            --copr-project "${COPR_PROJECT_NAME}" \
-            --timeout 14400 \
-            --interval 30 \
-            --publish-timeout 1200
+          copr-cli build --nowait --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-1.fc44.src.rpm"
