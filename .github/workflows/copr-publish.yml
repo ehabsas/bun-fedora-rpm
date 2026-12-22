@@ -53,4 +53,4 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
-          copr-cli build --nowait --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-1.fc44.src.rpm"
+          copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-1.fc44.src.rpm"

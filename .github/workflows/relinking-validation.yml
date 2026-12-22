@@ -1,0 +1,102 @@
+name: Validate Bun LGPL relinking bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bun release to build and validate"
+        required: true
+        default: "1.5.0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bun-lgpl-relinking-validation
+  cancel-in-progress: false
+
+jobs:
+  prepare-srpm:
+    name: Prepare one source RPM
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and validate SRPM metadata in Fedora 44
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -Eeuo pipefail
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/work" \
+            --workdir /work \
+            --env VERSION="${VERSION}" \
+            fedora:44 bash -lc 'bash scripts/build-srpm.sh "${VERSION}"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bun-srpm-${{ inputs.version }}
+          path: dist/bun-${{ inputs.version }}-1.fc44.src.rpm
+          if-no-files-found: error
+          retention-days: 2
+
+  source-build-and-relink:
+    name: Fedora ${{ matrix.fedora }} / ${{ matrix.arch }}
+    needs: prepare-srpm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fedora: "44"
+            arch: x86_64
+            runner: ubuntu-24.04
+          - fedora: "44"
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - fedora: "45"
+            arch: x86_64
+            runner: ubuntu-24.04
+          - fedora: "45"
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bun-srpm-${{ inputs.version }}
+          path: srpms
+      - name: Build binary RPMs and execute JavaScriptCore relink test
+        env:
+          VERSION: ${{ inputs.version }}
+          FEDORA_VERSION: ${{ matrix.fedora }}
+        run: |
+          set -Eeuo pipefail
+          SRPM="$(find srpms -maxdepth 1 -type f -name '*.src.rpm' -print -quit)"
+          test -s "${SRPM}"
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/work" \
+            --workdir /work \
+            --env VERSION="${VERSION}" \
+            --env FEDORA_VERSION="${FEDORA_VERSION}" \
+            fedora:${FEDORA_VERSION} bash -lc '
+              set -Eeuo pipefail
+              SRPM="$(find /work/srpms -maxdepth 1 -type f -name "*.src.rpm" -print -quit)"
+              DEP_TOPDIR="/work/.rpm-build/depquery"
+              mkdir -p "${DEP_TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+              rpm -ivh --define "_topdir ${DEP_TOPDIR}" "${SRPM}"
+              dnf -y install dnf-plugins-core
+              dnf -y builddep "${DEP_TOPDIR}/SPECS/bun.spec"
+              TOPDIR="/work/.rpm-build/validation-rpmbuild"
+              mkdir -p "${TOPDIR}"
+              rpmbuild --rebuild --define "_topdir ${TOPDIR}" "${SRPM}"
+              test -n "$(find "${TOPDIR}/RPMS" -type f -name "bun-${VERSION}-1*.rpm" -print -quit)"
+              test -n "$(find "${TOPDIR}/RPMS" -type f -name "bun-relinking-${VERSION}-1*.rpm" -print -quit)"
+              find "${TOPDIR}/RPMS" -type f -name "*.rpm" -size +0c -print
+            '
+      - name: Record validation result
+        run: |
+          {
+            echo "## Fedora ${{ matrix.fedora }} / ${{ matrix.arch }}"
+            echo "The binary and relinking RPMs built after a JavaScriptCore object rebuild, relink, and runtime smoke test."
+          } >> "${GITHUB_STEP_SUMMARY}"

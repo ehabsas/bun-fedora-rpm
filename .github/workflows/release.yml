@@ -89,14 +89,14 @@ jobs:
             fi
           fi
 
-          # Never publish the prebuilt binary while Bun's LGPL-2 relinking
-          # materials have not been built, packaged, and independently tested.
+          # Never publish until the source-built LGPL relinking bundle has passed
+          # an independent JavaScriptCore object rebuild and relink test.
           if ! scripts/check-relinking-status.sh; then
             SHOULD_BUILD=false
             {
               echo "## Bun release blocked by LGPL relinking requirements"
               echo
-              echo "The current prebuilt-binary package does not provide verified relinking materials."
+              echo "The source-built relinking bundle has not yet passed independent relink verification on both architectures."
               echo "No SRPM, GitHub Release, or COPR submission will be produced."
             } >> "${GITHUB_STEP_SUMMARY}"
           fi
@@ -189,7 +189,7 @@ jobs:
         with:
           name: bun-generated-spec
           path: generated
-      - name: Build one SRPM containing both upstream architectures
+      - name: Build one source SRPM with both bootstrap architectures
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
