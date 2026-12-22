@@ -2,7 +2,8 @@ name: Fully automated Bun RPM release
 
 on:
   schedule:
-    - cron: "23 */6 * * *"
+    - cron: "0 1 * * *"
+    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       version:
@@ -37,6 +38,11 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" && "$(TZ=Africa/Cairo date +%H)" != "04" ]]; then
+            echo "Scheduled invocation is outside 04:00 Cairo time; skipping this seasonal UTC slot."
+            echo "should_build=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           echo "Release check started."
           echo "Event: ${GITHUB_EVENT_NAME}"
           echo "UTC: $(date -u --iso-8601=seconds)"
