@@ -17,8 +17,9 @@ URL:            https://bun.sh/
 Packager:       Ehab El-Gedawy <ehabsas@gmail.com>
 
 ExclusiveArch:  x86_64 aarch64
-Source0:        bun-linux-%{bun_upstream_arch}.zip
-Source1:        LICENSE
+Source0:        bun-linux-x64.zip
+Source1:        bun-linux-aarch64.zip
+Source2:        LICENSE
 
 BuildRequires:  unzip
 
@@ -30,7 +31,8 @@ published by the Bun upstream project.
 %prep
 %setup -q -c -T
 unzip -q %{SOURCE0} -d .
-cp -p %{SOURCE1} LICENSE
+unzip -q %{SOURCE1} -d .
+cp -p %{SOURCE2} LICENSE
 
 %build
 # The upstream release binary is packaged as-is; no compilation is performed.
