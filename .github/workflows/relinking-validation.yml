@@ -34,6 +34,7 @@ jobs:
       - name: Build and validate SRPM metadata in Fedora 44
         env:
           VERSION: ${{ inputs.version || '1.5.0' }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           docker run --rm \

@@ -19,10 +19,11 @@ Packager:       Ehab El-Gedawy <ehabsas@gmail.com>
 ExclusiveArch:  x86_64 aarch64
 
 Source0:        bun-%{version}-source.tar.gz
-Source1:        build-relinking-bundle.sh
-Source2:        export-relinking-command.ts
-Source3:        README.relinking.md
-Source4:        test-relinking-build.py
+Source1:        SHASUMS256.txt
+Source2:        build-relinking-bundle.sh
+Source3:        export-relinking-command.ts
+Source4:        README.relinking.md
+Source5:        test-relinking-build.py
 
 BuildRequires:  clang
 BuildRequires:  cmake
@@ -31,7 +32,6 @@ BuildRequires:  gcc-c++
 BuildRequires:  git
 BuildRequires:  golang
 BuildRequires:  gzip
-BuildRequires:  jq
 BuildRequires:  libatomic-static
 BuildRequires:  libicu-devel
 BuildRequires:  libstdc++-static
@@ -64,20 +64,18 @@ and commands needed to relink Bun after modifying LGPL-covered components.
 
 %prep
 %setup -q -n bun-%{version}-source
-install -Dpm0755 %{SOURCE1} scripts/build-relinking-bundle.sh
-install -Dpm0644 %{SOURCE2} scripts/export-relinking-command.ts
-install -Dpm0644 %{SOURCE3} README.relinking.md
-install -Dpm0644 %{SOURCE4} scripts/test-relinking-build.py
+install -Dpm0755 %{SOURCE2} scripts/build-relinking-bundle.sh
+install -Dpm0644 %{SOURCE3} scripts/export-relinking-command.ts
+install -Dpm0644 %{SOURCE4} README.relinking.md
+install -Dpm0644 %{SOURCE5} scripts/test-relinking-build.py
 
 %build
 set -Eeuo pipefail
 
 TAG="bun-v%{version}"
-CURL_ARGS=(--fail --silent --show-error --location --retry 3 --header "Accept: application/vnd.github+json")
-RELEASE_JSON="$(curl "${CURL_ARGS[@]}" "https://api.github.com/repos/oven-sh/bun/releases/tags/${TAG}")"
 UPSTREAM_ARCH="%{bun_bootstrap_arch}"
 ASSET="bun-linux-${UPSTREAM_ARCH}.zip"
-DIGEST="$(jq -r --arg asset "${ASSET}" '.assets[] | select(.name == $asset) | .digest // empty' <<< "${RELEASE_JSON}" | head -n1)"
+DIGEST="$(awk -v asset="${ASSET}" '{ name = $2; sub(/^\*/, "", name); if (name == asset) { print $1; exit } }' "%{SOURCE1}")"
 if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
     echo "Missing valid upstream SHA256 for temporary Bun bootstrap ${ASSET}" >&2
     exit 1

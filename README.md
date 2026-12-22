@@ -15,9 +15,9 @@ COPR: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
 > **Publication is currently blocked.** The source-build and relinking-test path is in place, but the gate stays closed until the independent JavaScriptCore modification/relink test passes on all four Fedora 44/45 and x86_64/aarch64 combinations. Do not change `packaging/relinking-status` to `status = "verified"` merely to re-enable publishing.
 
-GitHub Actions resolves upstream Bun releases, generates the RPM changelog from GitHub release and commit history, and packages the pinned Bun source archive plus packaging helpers into **one universal SRPM**. The SRPM does not contain an upstream prebuilt Bun executable.
+GitHub Actions resolves upstream Bun releases, generates the RPM changelog from GitHub release and commit history, and packages the pinned Bun source archive plus packaging helpers into **one universal SRPM**. The SRPM carries the upstream `SHASUMS256.txt` manifest, whose digest is checked against GitHub release metadata during SRPM creation. It does not contain an upstream prebuilt Bun executable.
 
-During the COPR build, the SPEC temporarily downloads the matching upstream Bun executable as a build-only bootstrap, verifies its SHA256 against the GitHub release metadata, and uses it to run Bun's own build scripts. That temporary bootstrap is outside the source tree and is not included in the SRPM, runtime RPM, or relinking subpackage. The installed Bun executable is built from source with JavaScriptCore compiled from the pinned WebKit source.
+During the COPR build, the SPEC temporarily downloads the matching upstream Bun executable as a build-only bootstrap, verifies its SHA256 against the checksum manifest carried in the SRPM, and uses it to run Bun's own build scripts. COPR does not need to call the GitHub API for this verification. That temporary bootstrap is outside the source tree and is not included in the SRPM, runtime RPM, or relinking subpackage. The installed Bun executable is built from source with JavaScriptCore compiled from the pinned WebKit source.
 
 The GitHub Release contains that single SRPM, the exact SPEC, upstream-derived changelog, build metadata, and SHA256SUMS. After publishing the release, GitHub Actions submits the same SRPM to COPR for Fedora 44/45 on x86_64 and aarch64.
 
