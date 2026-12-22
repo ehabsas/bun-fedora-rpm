@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bun-lgpl-relinking-validation
+  group: bun-lgpl-relinking-validation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
