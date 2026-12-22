@@ -1,6 +1,15 @@
 name: Validate Bun LGPL relinking bundle
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "bun.spec"
+      - "scripts/build-srpm.sh"
+      - "scripts/build-relinking-bundle.sh"
+      - "scripts/export-relinking-command.ts"
+      - "scripts/test-relinking-build.py"
+      - ".github/workflows/relinking-validation.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -24,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and validate SRPM metadata in Fedora 44
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '1.5.0' }}
         run: |
           set -Eeuo pipefail
           docker run --rm \
@@ -34,8 +43,8 @@ jobs:
             fedora:44 bash -lc 'bash scripts/build-srpm.sh "${VERSION}"'
       - uses: actions/upload-artifact@v4
         with:
-          name: bun-srpm-${{ inputs.version }}
-          path: dist/bun-${{ inputs.version }}-1.fc44.src.rpm
+          name: bun-srpm-${{ inputs.version || '1.5.0' }}
+          path: dist/bun-${{ inputs.version || '1.5.0' }}-1.fc44.src.rpm
           if-no-files-found: error
           retention-days: 2
 
@@ -64,11 +73,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: bun-srpm-${{ inputs.version }}
+          name: bun-srpm-${{ inputs.version || '1.5.0' }}
           path: srpms
       - name: Build binary RPMs and execute JavaScriptCore relink test
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '1.5.0' }}
           FEDORA_VERSION: ${{ matrix.fedora }}
         run: |
           set -Eeuo pipefail
