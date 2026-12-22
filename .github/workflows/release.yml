@@ -89,11 +89,13 @@ jobs:
             fi
           fi
 
-          echo "base_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "should_build=${SHOULD_BUILD}" >> "${GITHUB_OUTPUT}"
-          echo "release_exists=${RELEASE_EXISTS}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "base_sha=$(git rev-parse HEAD)"
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "should_build=${SHOULD_BUILD}"
+            echo "release_exists=${RELEASE_EXISTS}"
+          } >> "${GITHUB_OUTPUT}"
 
   prepare:
     name: Generate and validate upstream changelog
@@ -215,7 +217,8 @@ jobs:
           cd release-assets
           for f in "bun-${VERSION}-1.fc44.src.rpm" bun.spec "changelog-${VERSION}.txt"; do test -s "$f"; done
           printf 'Bun %s; one SRPM for Fedora 44/45 x86_64/aarch64\n' "${VERSION}" > BUILDINFO
-          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\\0' | sort -z | xargs -0 sha256sum > SHA256SUMS.tmp
+          mv SHA256SUMS.tmp SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Publish GitHub Release
         env:
