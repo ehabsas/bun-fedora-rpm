@@ -130,8 +130,8 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
         exit 1
     fi
     for llvm_rpm in "${LLVM_RPMS[@]}"; do
-        rpm_arch="$(rpm -qp --qf '%{ARCH}' "${llvm_rpm}")"
-        rpm_name="$(rpm -qp --qf '%{NAME}' "${llvm_rpm}")"
+        rpm_arch="$(rpm -qp --qf '%%{ARCH}' "${llvm_rpm}")"
+        rpm_name="$(rpm -qp --qf '%%{NAME}' "${llvm_rpm}")"
         if [[ "${rpm_arch}" != "%{_arch}" ]]; then
             continue
         fi
