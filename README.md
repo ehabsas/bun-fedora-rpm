@@ -15,7 +15,9 @@ COPR: https://copr.fedorainfracloud.org/coprs/ehabsas/bun/
 
 > **Publication is currently blocked.** The source-build and relinking-test path is in place, but the gate stays closed until the independent JavaScriptCore modification/relink test passes on all four Fedora 44/45 and x86_64/aarch64 combinations. Do not change `packaging/relinking-status` to `status = "verified"` merely to re-enable publishing.
 
-GitHub Actions resolves upstream Bun releases, generates the RPM changelog from GitHub release and commit history, and packages the pinned Bun source archive plus packaging helpers into **one universal SRPM**. The SRPM does not contain an upstream prebuilt Bun executable. During the COPR build, the SPEC downloads the exact Node.js build runtime and verifies its SHA256 against the version pinned by Bun's own build configuration.
+GitHub Actions resolves upstream Bun releases, generates the RPM changelog from GitHub release and commit history, and packages the pinned Bun source archive plus packaging helpers into **one universal SRPM**. The SRPM does not contain an upstream prebuilt Bun executable.
+
+During the COPR build, the SPEC temporarily downloads the matching upstream Bun executable as a build-only bootstrap, verifies its SHA256 against the GitHub release metadata, and uses it to run Bun's own build scripts. That temporary bootstrap is outside the source tree and is not included in the SRPM, runtime RPM, or relinking subpackage. The installed Bun executable is built from source with JavaScriptCore compiled from the pinned WebKit source.
 
 The GitHub Release contains that single SRPM, the exact SPEC, upstream-derived changelog, build metadata, and SHA256SUMS. After publishing the release, GitHub Actions submits the same SRPM to COPR for Fedora 44/45 on x86_64 and aarch64.
 
@@ -25,9 +27,7 @@ If COPR submission fails, retry **Actions → Submit Bun SRPM to COPR** with the
 
 ## Packaging and LGPL relinking
 
-The COPR SPEC builds Bun with upstream's `release-local` profile, compiling JavaScriptCore from its pinned WebKit source. It uses the upstream-supported Node/npm build mode and does not redistribute a prebuilt Bun bootstrap binary.
-
-A separate `bun-relinking` subpackage is designed to carry:
+The COPR SPEC builds Bun with upstream's `release-local` profile, compiling JavaScriptCore from its pinned WebKit source. A separate `bun-relinking` subpackage is designed to carry:
 
 - Bun and WebKit source, with their license notices.
 - C/C++ object files, including JavaScriptCore and Bun's JSC bindings.
