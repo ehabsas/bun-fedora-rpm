@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -80,15 +81,25 @@ def main() -> int:
         run([str(executable), "-e", "if (1 + 1 !== 2) process.exit(1)"], cwd=root)
 
     original = source.read_bytes()
-    marker = b"\n// Fedora RPM LGPL relinking validation marker.\n"
+    original_object_hash = hashlib.sha256(object_file.read_bytes()).hexdigest()
+    marker = (
+        b"\nextern \"C\" __attribute__((used)) "
+        b"int bun_fedora_lgpl_relink_validation_marker() { return 0x4a53434c; }\n"
+    )
     try:
         source.write_bytes(original + marker)
         compile_object()
+        modified_object_hash = hashlib.sha256(object_file.read_bytes()).hexdigest()
+        if modified_object_hash == original_object_hash:
+            raise RuntimeError("Modified JavaScriptCore source did not change its object file")
         relink_and_smoke()
         print(f"Modified and relinked JavaScriptCore object: {relative_source} -> {relative_output}")
     finally:
         source.write_bytes(original)
         compile_object()
+        restored_object_hash = hashlib.sha256(object_file.read_bytes()).hexdigest()
+        if restored_object_hash != original_object_hash:
+            raise RuntimeError("Restoring JavaScriptCore source did not restore the original object")
         relink_and_smoke()
 
     print("JavaScriptCore object rebuild, Bun relink, and runtime smoke tests passed.")
