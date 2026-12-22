@@ -47,7 +47,14 @@ GENERATOR_ARGS=(--version "${VERSION}" --spec /work/bun.spec --output "${SPEC_FI
 if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   GENERATOR_ARGS+=(--token "${GITHUB_TOKEN}")
 fi
-python3 /work/scripts/generate-rpm-changelog.py "${GENERATOR_ARGS[@]}"
+if grep -q "^Version:[[:space:]]*${VERSION}$" /work/bun.spec \
+    && [[ "$(awk '/^\* / { print $NF; exit }' /work/bun.spec)" == "${VERSION}-1" ]]; then
+  echo "Using the already-generated SPEC for Bun ${VERSION}."
+  install -m 0644 /work/bun.spec "${SPEC_FILE}"
+else
+  echo "Generating a SPEC/changelog for Bun ${VERSION}."
+  python3 /work/scripts/generate-rpm-changelog.py "${GENERATOR_ARGS[@]}"
+fi
 
 ACTUAL_VERSION="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{VERSION}\n' | head -n1)"
 RPM_RELEASE="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{RELEASE}\n' | head -n1)"
