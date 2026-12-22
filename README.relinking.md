@@ -24,6 +24,6 @@ Extract the archive into a writable directory, then:
 
 The response files use paths relative to `build/release-local` for bundled objects and absolute paths for system libraries. The relink script adjusts the build root while preserving the object paths.
 
-For a full source rebuild instead of an object-only relink, put `build/release-local` on `PATH` and run `bun run build:release:local` from the source root.
+For a full source rebuild instead of an object-only relink, restore the JavaScript build dependencies first with `bun install --frozen-lockfile`, then put `build/release-local` on `PATH` and run `bun run build:release:local` from the source root. The object-only relink path does not require `node_modules`.
 
 This bundle is provided to support the LGPL relinking requirement. It is **not marked verified** until the independent test modifies JavaScriptCore, rebuilds the affected object, successfully relinks Bun, and passes runtime checks on all four Fedora 44/45 and x86_64/aarch64 combinations.
