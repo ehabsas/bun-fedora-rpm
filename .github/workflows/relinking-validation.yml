@@ -94,7 +94,7 @@ jobs:
               DEP_TOPDIR="/work/.rpm-build/depquery"
               mkdir -p "${DEP_TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
               rpm -ivh --define "_topdir ${DEP_TOPDIR}" "${SRPM}"
-              dnf -y install dnf-plugins-core
+              dnf -y install dnf-plugins-core rpm-build
               dnf -y builddep "${DEP_TOPDIR}/SPECS/bun.spec"
               TOPDIR="/work/.rpm-build/validation-rpmbuild"
               mkdir -p "${TOPDIR}"
