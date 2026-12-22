@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: Detect a missed six-hour release check
+    name: Detect a missed daily release check
     runs-on: ubuntu-24.04
     steps:
       - name: Check latest scheduled release invocation
@@ -37,20 +37,20 @@ jobs:
             echo "No scheduled release workflow run was found."
           fi
 
-          if (( AGE_HOURS < 7 )); then
-            echo "Scheduled release workflow is within the expected six-hour window."
+          if (( AGE_HOURS < 30 )); then
+            echo "Scheduled release workflow is within the expected daily window."
             exit 0
           fi
 
           TITLE="Scheduled release check overdue"
-          OPEN_COUNT="$(gh issue list --state open --search "\" ${TITLE} in:title" --json number --jq 'length')"
+          OPEN_COUNT="$(gh issue list --state open --search "${TITLE} in:title" --json number --jq 'length')"
           if (( OPEN_COUNT > 0 )); then
             echo "An open watchdog issue already exists; avoiding duplicate alerts."
             exit 0
           fi
 
           BODY="$(cat <<EOF
-          The scheduled release workflow (release.yml) has not started in the last 7 hours.
+          The scheduled release workflow (release.yml) has not started in the last 30 hours.
 
           Latest scheduled run: ${LAST_RUN:-none}
           Observed at (UTC): $(date -u --iso-8601=seconds)
