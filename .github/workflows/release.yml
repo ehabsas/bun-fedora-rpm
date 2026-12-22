@@ -152,98 +152,36 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  build:
-    name: Fedora ${{ matrix.fedora }} / ${{ matrix.arch }}
+  build_srpm:
+    name: Build one universal SRPM
     needs: [resolve, prepare]
     if: needs.resolve.outputs.should_build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - fedora: "44"
-            arch: x86_64
-            runner: ubuntu-24.04
-            platform: linux/amd64
-            make_srpm: "true"
-          - fedora: "45"
-            arch: x86_64
-            runner: ubuntu-24.04
-            platform: linux/amd64
-            make_srpm: "false"
-          - fedora: "44"
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            platform: linux/arm64
-            make_srpm: "true"
-          - fedora: "45"
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            platform: linux/arm64
-            make_srpm: "false"
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-
-      - name: Download the single validated SPEC
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: bun-generated-spec
           path: generated
-
-      - name: Install generated SPEC
+      - name: Build one SRPM containing both upstream architectures
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           cp generated/bun.spec bun.spec
-
-      - name: Build RPM and Fedora 44 SRPM
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-          FEDORA_VERSION: ${{ matrix.fedora }}
-          MAKE_SRPM: ${{ matrix.make_srpm }}
-          PLATFORM: ${{ matrix.platform }}
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          docker run --rm \
-            --platform "${PLATFORM}" \
-            --env GITHUB_TOKEN \
-            --volume "${GITHUB_WORKSPACE}:/work" \
-            --workdir /work \
-            "fedora:${FEDORA_VERSION}" \
-            bash scripts/build-rpm.sh "${VERSION}" "${ARCH}" "${FEDORA_VERSION}" "${MAKE_SRPM}"
-
-      - name: Verify exact binary RPM and required SRPM
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-          FEDORA_VERSION: ${{ matrix.fedora }}
-          MAKE_SRPM: ${{ matrix.make_srpm }}
-        run: |
-          set -Eeuo pipefail
-          mapfile -t RPMS < <(find dist -maxdepth 1 -type f -name "bun-${VERSION}-1.fc${FEDORA_VERSION}.${ARCH}.rpm")
-          [[ "${#RPMS[@]}" -eq 1 ]] || {
-            echo "Expected exactly one binary RPM for Fedora ${FEDORA_VERSION}/${ARCH}" >&2
-            find dist -maxdepth 1 -type f -print
-            exit 1
-          }
-          if [[ "${MAKE_SRPM}" == "true" ]]; then
-            test -s "dist/bun-${VERSION}-1.${ARCH}.src.rpm"
-          fi
-
+          mkdir -p dist
+          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e GITHUB_TOKEN fedora:44 bash scripts/build-srpm.sh "${VERSION}"
       - uses: actions/upload-artifact@v4
         with:
-          name: bun-build-${{ matrix.fedora }}-${{ matrix.arch }}
-          path: dist/*
+          name: bun-srpm
+          path: dist/bun-${{ needs.resolve.outputs.version }}-1.fc44.src.rpm
           if-no-files-found: error
-          retention-days: 3
-
   publish:
-    name: Publish verified release assets and commit SPEC
-    needs: [resolve, prepare, build]
+    name: Publish one SRPM and packaging metadata
+    needs: [resolve, prepare, build_srpm]
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -251,98 +189,54 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Download all four Fedora build artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          pattern: bun-build-*
+          name: bun-srpm
           path: release-assets
-          merge-multiple: true
-
-      - name: Download generated SPEC and changelog
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: bun-generated-spec
           path: release-assets
-
-      - name: Validate release payload and generate global checksums
+      - name: Validate and checksum release assets
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
-        shell: bash
         run: |
           set -Eeuo pipefail
           cd release-assets
-          EXPECTED=(
-            "bun-${VERSION}-1.fc44.x86_64.rpm"
-            "bun-${VERSION}-1.fc45.x86_64.rpm"
-            "bun-${VERSION}-1.fc44.aarch64.rpm"
-            "bun-${VERSION}-1.fc45.aarch64.rpm"
-            "bun-${VERSION}-1.x86_64.src.rpm"
-            "bun-${VERSION}-1.aarch64.src.rpm"
-            "bun.spec"
-            "changelog-${VERSION}.txt"
-          )
-          for file in "${EXPECTED[@]}"; do
-            test -s "${file}" || {
-              echo "Missing required release asset: ${file}" >&2
-              find . -maxdepth 1 -type f -printf '%f\n'
-              exit 1
-            }
-          done
-          printf 'Bun version: %s\n' "${VERSION}" > build-metadata.txt
-          printf 'Targets: Fedora 44/45 x86_64/aarch64\n' >> build-metadata.txt
-          printf 'COPR: submitted and tracked separately after GitHub Release publication\n' >> build-metadata.txt
-          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' \
-            | sort -z \
-            | xargs -0 sha256sum > SHA256SUMS
+          for f in "bun-${VERSION}-1.fc44.src.rpm" bun.spec "changelog-${VERSION}.txt"; do test -s "$f"; done
+          printf 'Bun %s; one SRPM for Fedora 44/45 x86_64/aarch64\n' "${VERSION}" > BUILDINFO
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
           sha256sum --check SHA256SUMS
-
-      - name: Publish or update GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           VERSION: ${{ needs.resolve.outputs.version }}
-        shell: bash
         run: |
           set -Eeuo pipefail
+          NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds all binary RPMs; GitHub Actions stops after submission."
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
-            gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora RPMs" \
-              --notes "Automated Fedora RPM release for Bun ${VERSION}. Local Fedora 44/45 x86_64/aarch64 RPM builds and release assets were verified. COPR publication is tracked separately and can be retried without rebuilding." \
-              --repo "${GITHUB_REPOSITORY}"
+            gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
           else
-            gh release create "${TAG}" release-assets/* \
-              --title "Bun ${VERSION} - Fedora RPMs" \
-              --notes "Automated Fedora RPM release for Bun ${VERSION}. Local Fedora 44/45 x86_64/aarch64 RPM builds and release assets were verified. COPR publication is tracked separately and can be retried without rebuilding." \
-              --repo "${GITHUB_REPOSITORY}"
+            gh release create "${TAG}" release-assets/* --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
           fi
-
-      - name: Commit generated SPEC to main after successful publication
+      - name: Commit generated SPEC to main
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
           BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
-        shell: bash
         run: |
           set -Eeuo pipefail
           git fetch origin main
-          if ! git diff --quiet "${BASE_SHA}" origin/main -- bun.spec; then
-            echo "bun.spec changed on main while this release was building; refusing to overwrite it." >&2
-            exit 1
-          fi
+          git diff --quiet "${BASE_SHA}" origin/main -- bun.spec || { echo "SPEC changed concurrently"; exit 1; }
           git switch --force-create release-spec origin/main
-          cp "release-assets/bun.spec" bun.spec
+          cp release-assets/bun.spec bun.spec
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add bun.spec
-          if git diff --cached --quiet; then
-            echo "bun.spec already contains Bun ${VERSION}; no commit needed."
-          else
-            git commit -m "Update Bun RPM spec and changelog for ${VERSION}"
-            git push origin HEAD:main
-          fi
-
+          if ! git diff --cached --quiet; then git commit -m "Update Bun SPEC for ${VERSION}"; git push origin HEAD:main; fi
   copr:
-    name: Publish the existing GitHub Release to COPR
+    name: Submit SRPM to COPR
     needs: [resolve, publish]
     if: needs.resolve.outputs.should_build == 'true' && needs.publish.result == 'success'
     uses: ./.github/workflows/copr-publish.yml
