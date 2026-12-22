@@ -110,7 +110,7 @@ export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
 export BUN_TOOLCHAIN_LLVM=/usr/bin
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
-bun sync-webkit-source
+bun run sync-webkit-source
 bun run build:release:local
 bun scripts/export-relinking-command.ts
 python3 scripts/test-relinking-build.py
