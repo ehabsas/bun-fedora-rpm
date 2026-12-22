@@ -41,6 +41,7 @@ BuildRequires:  perl
 BuildRequires:  perl-Math-BigInt
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  python3
+BuildRequires:  rustup
 BuildRequires:  sed
 BuildRequires:  tar
 BuildRequires:  unzip
@@ -71,6 +72,19 @@ install -Dpm0644 %{SOURCE5} scripts/test-relinking-build.py
 
 %build
 set -Eeuo pipefail
+
+# The source checkout is bind-mounted from the GitHub runner; allow Git to inspect it.
+git config --global --add safe.directory '*'
+
+# Bun v1.5.0 pins nightly-2026-11-14 in rust-toolchain.toml.
+if ! command -v rustup >/dev/null 2>&1; then
+    rustup-init -y --no-modify-path --default-toolchain none
+fi
+export PATH="${HOME}/.cargo/bin:${PATH}"
+export RUSTUP_TOOLCHAIN=nightly-2026-11-14
+rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal --component rust-src
+cargo --version
+rustc --version
 
 TAG="bun-v%{version}"
 UPSTREAM_ARCH="%{bun_bootstrap_arch}"
