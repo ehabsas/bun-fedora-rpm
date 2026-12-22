@@ -24,7 +24,7 @@ Source2:        export-relinking-command.ts
 Source3:        README.relinking.md
 Source4:        test-relinking-build.py
 
-BuildRequires:  clang23
+BuildRequires:  clang
 BuildRequires:  cmake
 BuildRequires:  curl
 BuildRequires:  gcc-c++
@@ -36,7 +36,7 @@ BuildRequires:  libatomic-static
 BuildRequires:  libicu-devel
 BuildRequires:  libstdc++-static
 BuildRequires:  libtool
-BuildRequires:  lld23
+BuildRequires:  lld
 BuildRequires:  perl
 BuildRequires:  perl-Math-BigInt
 BuildRequires:  pkgconf-pkg-config
@@ -45,7 +45,7 @@ BuildRequires:  sed
 BuildRequires:  tar
 BuildRequires:  unzip
 BuildRequires:  which
-BuildRequires:  llvm23
+BuildRequires:  llvm
 BuildRequires:  zstd
 
 %description
@@ -94,6 +94,8 @@ unzip -q "${BOOTSTRAP_ZIP}" -d "${BOOTSTRAP_DIR}"
 BOOTSTRAP_BIN="${BOOTSTRAP_DIR}/bun-linux-${UPSTREAM_ARCH}/bun"
 test -x "${BOOTSTRAP_BIN}"
 export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
+# Fedora 44 ships LLVM 22; Fedora 45 ships LLVM 23. Use the distro toolchain on each target.
+export BUN_TOOLCHAIN_LLVM=/usr
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
 bun sync-webkit-source

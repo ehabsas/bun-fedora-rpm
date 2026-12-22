@@ -14,7 +14,7 @@ This bundle contains the Bun source tree, the pinned WebKit checkout, the genera
 
 ## Relinking
 
-Install the same native build toolchain used by Bun 1.5. The upstream requirements for Fedora include LLVM/Clang 23.1.1, CMake, Go, Perl, ICU development files, static libatomic/libstdc++, and the pinned Rust nightly with `rust-src`.
+Install the same native build toolchain used for the RPM. This packaging uses Fedora's system LLVM/Clang through Bun's explicit toolchain override (Fedora 44 provides LLVM 22.x; Fedora 45 provides LLVM 23.x). The manifest records the exact compiler version. Also install CMake, Go, Perl, ICU development files, static libatomic/libstdc++, and the pinned Rust nightly with `rust-src`.
 
 Extract the archive into a writable directory, then:
 
