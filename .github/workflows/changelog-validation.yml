@@ -47,5 +47,13 @@ jobs:
       - name: Validate Python syntax
         run: python3 -m compileall -q scripts tests
 
+      - name: Parse SPEC with Fedora RPM tooling
+        run: |
+          set -Eeuo pipefail
+          docker run --rm -v "${GITHUB_WORKSPACE}:/src:ro" fedora:44 bash -Eeuo pipefail -c '
+            dnf -y install rpm-build unzip
+            rpmspec --parse /src/bun.spec >/dev/null
+          '
+
       - name: Test GitHub changelog generation
         run: python3 -m unittest discover -s tests -v
