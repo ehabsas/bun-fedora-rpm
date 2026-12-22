@@ -50,7 +50,7 @@ CHANGELOG_NVR="$(awk '/^\* / { print $NF; exit }' "${SPEC_FILE}")"
 
 rpmbuild -bs --define "_topdir ${TOPDIR}" "${SPEC_FILE}"
 # Exercise %prep as well: verify both architecture archives and LICENSE unpack correctly.
-rpmbuild -bp --define "_topdir ${TOPDIR}" "${SPEC_FILE}"
+rpmbuild -bp --nodeps --define "_topdir ${TOPDIR}" "${SPEC_FILE}"
 mapfile -t SRPMS < <(find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -name "bun-${VERSION}-1*.src.rpm" -size +0c)
 if [[ "${#SRPMS[@]}" -ne 1 ]]; then
   echo "Expected exactly one SRPM; found ${#SRPMS[@]}" >&2
