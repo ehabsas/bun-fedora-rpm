@@ -65,5 +65,5 @@ if grep -qE '%autochangelog|%autorelease' "${TOPDIR}/srpm-changelog.txt"; then
   echo "SRPM contains an unresolved RPM changelog macro." >&2
   exit 1
 fi
-rpm -qp --srpm --qf '%{NAME} %{VERSION} %{RELEASE}\n' "/work/dist/bun-${VERSION}-1.fc44.src.rpm"
+rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE}\n' "/work/dist/bun-${VERSION}-1.fc44.src.rpm"
 sha256sum "/work/dist/bun-${VERSION}-1.fc44.src.rpm"
