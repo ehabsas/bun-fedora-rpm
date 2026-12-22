@@ -55,5 +55,16 @@ jobs:
             rpmspec --parse /src/bun.spec >/dev/null
           '
 
+      - name: Build a real SRPM without publishing it
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
+          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e GITHUB_TOKEN fedora:44 \
+            bash /work/scripts/build-srpm.sh "${VERSION}"
+          test -s "dist/bun-${VERSION}-1.fc44.src.rpm"
+
       - name: Test GitHub changelog generation
         run: python3 -m unittest discover -s tests -v
