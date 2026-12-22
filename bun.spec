@@ -19,7 +19,7 @@ Packager:       Ehab El-Gedawy <ehabsas@gmail.com>
 ExclusiveArch:  x86_64 aarch64
 
 Source0:        bun-%{version}-source.tar.gz
-Source1:        SHASUMS256.txt
+Source1:        BOOTSTRAP-SHA256SUMS
 Source2:        build-relinking-bundle.sh
 Source3:        export-relinking-command.ts
 Source4:        README.relinking.md
@@ -75,8 +75,8 @@ set -Eeuo pipefail
 TAG="bun-v%{version}"
 UPSTREAM_ARCH="%{bun_bootstrap_arch}"
 ASSET="bun-linux-${UPSTREAM_ARCH}.zip"
-DIGEST="$(awk -v asset="${ASSET}" '{ name = $2; sub(/^\*/, "", name); if (name == asset) { print $1; exit } }' "%{SOURCE1}")"
-if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+DIGEST="$(awk -v asset="${ASSET}" '$1 == asset { print $2; exit }' "%{SOURCE1}")"
+if [[ ! "${DIGEST}" =~ ^[0-9a-fA-F]{64}$ ]]; then
     echo "Missing valid upstream SHA256 for temporary Bun bootstrap ${ASSET}" >&2
     exit 1
 fi
@@ -87,7 +87,7 @@ BOOTSTRAP_ZIP="${BOOTSTRAP_DIR}/${ASSET}"
 curl --fail --show-error --location --retry 3 \
     "https://github.com/oven-sh/bun/releases/download/${TAG}/${ASSET}" \
     --output "${BOOTSTRAP_ZIP}"
-printf '%s  %s\n' "${DIGEST#sha256:}" "${BOOTSTRAP_ZIP}" | sha256sum --check -
+printf '%s  %s\n' "${DIGEST}" "${BOOTSTRAP_ZIP}" | sha256sum --check -
 unzip -q "${BOOTSTRAP_ZIP}" -d "${BOOTSTRAP_DIR}"
 BOOTSTRAP_BIN="${BOOTSTRAP_DIR}/bun-linux-${UPSTREAM_ARCH}/bun"
 test -x "${BOOTSTRAP_BIN}"

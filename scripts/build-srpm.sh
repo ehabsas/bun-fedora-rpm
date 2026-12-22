@@ -9,18 +9,22 @@ fi
 
 dnf -y install ca-certificates curl rpm-build coreutils findutils python3 tar gzip git jq
 TAG="bun-v${VERSION}"
+TOPDIR="/work/.rpm-build/srpm/rpmbuild"
+mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} /work/dist
 CURL_ARGS=(--fail --silent --show-error --location --retry 3 --header "Accept: application/vnd.github+json")
 if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   CURL_ARGS+=(--header "Authorization: Bearer ${GITHUB_TOKEN}")
 fi
 RELEASE_JSON="$(curl "${CURL_ARGS[@]}" "https://api.github.com/repos/oven-sh/bun/releases/tags/${TAG}")"
-CHECKSUM_DIGEST="$(jq -r '.assets[] | select(.name == "SHASUMS256.txt") | .digest // empty' <<< "${RELEASE_JSON}" | head -n1)"
-if [[ ! "${CHECKSUM_DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
-  echo "Missing valid upstream SHA256 for SHASUMS256.txt" >&2
-  exit 1
-fi
-TOPDIR="/work/.rpm-build/srpm/rpmbuild"
-mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} /work/dist
+: > "${TOPDIR}/SOURCES/BOOTSTRAP-SHA256SUMS"
+for ASSET in bun-linux-x64.zip bun-linux-aarch64.zip; do
+  ASSET_DIGEST="$(jq -r --arg asset "${ASSET}" '.assets[] | select(.name == $asset) | .digest // empty' <<< "${RELEASE_JSON}" | head -n1)"
+  if [[ ! "${ASSET_DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+    echo "Missing valid upstream SHA256 for ${ASSET}" >&2
+    exit 1
+  fi
+  printf '%s %s\n' "${ASSET}" "${ASSET_DIGEST#sha256:}" >> "${TOPDIR}/SOURCES/BOOTSTRAP-SHA256SUMS"
+done
 
 TAG_REFS="$(git ls-remote https://github.com/oven-sh/bun.git "refs/tags/${TAG}" "refs/tags/${TAG}^{}")"
 UPSTREAM_COMMIT="$(awk '$2 ~ /\^\{\}$/ { print $1; exit }' <<< "${TAG_REFS}")"
@@ -32,17 +36,6 @@ fi
   exit 1
 }
 
-curl --fail --show-error --location --retry 3 \
-  "https://github.com/oven-sh/bun/releases/download/${TAG}/SHASUMS256.txt" \
-  --output "${TOPDIR}/SOURCES/SHASUMS256.txt"
-printf '%s  %s\n' "${CHECKSUM_DIGEST#sha256:}" "${TOPDIR}/SOURCES/SHASUMS256.txt" | sha256sum --check -
-for ASSET in bun-linux-x64.zip bun-linux-aarch64.zip; do
-  awk -v asset="${ASSET}" '{ name = $2; sub(/^\*/, "", name); if (name == asset) found = 1 } END { exit !found }' \
-    "${TOPDIR}/SOURCES/SHASUMS256.txt" || {
-      echo "Upstream SHASUMS256.txt is missing ${ASSET}" >&2
-      exit 1
-    }
-done
 
 SOURCE_TMP="$(mktemp)"
 SOURCE_DIR="${TOPDIR}/SOURCES/bun-${VERSION}-source"
@@ -95,7 +88,7 @@ if [[ "${#SRPMS[@]}" -ne 1 ]]; then
 fi
 rpm -qpl "${SRPMS[0]}" > "${TOPDIR}/srpm-files.txt"
 grep -q "bun-${VERSION}-source.tar.gz" "${TOPDIR}/srpm-files.txt"
-grep -q "SHASUMS256.txt" "${TOPDIR}/srpm-files.txt"
+grep -q "BOOTSTRAP-SHA256SUMS" "${TOPDIR}/srpm-files.txt"
 if grep -Eq 'bun-linux-(x64|aarch64)\.zip|bun-bootstrap' "${TOPDIR}/srpm-files.txt"; then
   echo "SRPM must not redistribute a prebuilt Bun bootstrap executable." >&2
   exit 1
