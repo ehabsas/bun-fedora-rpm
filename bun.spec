@@ -107,7 +107,7 @@ BOOTSTRAP_BIN="${BOOTSTRAP_DIR}/bun-linux-${UPSTREAM_ARCH}/bun"
 test -x "${BOOTSTRAP_BIN}"
 export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
 # Fedora 44 ships LLVM 22; Fedora 45 ships LLVM 23. Use the distro toolchain on each target.
-export BUN_TOOLCHAIN_LLVM=/usr
+export BUN_TOOLCHAIN_LLVM=/usr/bin
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
 bun sync-webkit-source
