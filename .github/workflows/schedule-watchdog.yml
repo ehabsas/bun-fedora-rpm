@@ -25,8 +25,15 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          RUNS="$(gh api "repos/${REPOSITORY}/actions/workflows/release.yml/runs?event=schedule&per_page=1")"
-          LAST_RUN="$(jq -r '.workflow_runs[0].created_at // empty' <<< "${RUNS}")"
+          RUNS="$(gh api "repos/${REPOSITORY}/actions/workflows/release.yml/runs?event=schedule&per_page=10")"
+          LAST_RUN=""
+          while IFS= read -r candidate; do
+            [[ -n "${candidate}" ]] || continue
+            if [[ "$(TZ=Africa/Cairo date -d "${candidate}" +%H)" == "04" ]]; then
+              LAST_RUN="${candidate}"
+              break
+            fi
+          done < <(jq -r '.workflow_runs[].created_at // empty' <<< "${RUNS}")
           NOW="$(date -u +%s)"
           if [[ -n "${LAST_RUN}" ]]; then
             LAST_EPOCH="$(date -u -d "${LAST_RUN}" +%s)"
