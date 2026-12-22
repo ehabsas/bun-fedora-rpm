@@ -28,10 +28,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate shell syntax
-        run: bash -n scripts/build-rpm.sh
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/build-srpm.sh
+          while IFS= read -r -d '' script; do
+            bash -n "${script}"
+          done < <(find scripts -type f -name '*.sh' -print0)
 
       - name: Validate Python syntax
-        run: python3 -m py_compile scripts/generate-rpm-changelog.py scripts/wait-for-copr-builds.py tests/test_generate_rpm_changelog.py tests/test_wait_for_copr_builds.py
+        run: python3 -m compileall -q scripts tests
 
       - name: Test GitHub changelog generation
         run: python3 -m unittest discover -s tests -v
