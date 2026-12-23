@@ -78,6 +78,21 @@ install -Dpm0644 %{SOURCE5} scripts/test-relinking-build.py
 %build
 set -Eeuo pipefail
 
+# The source SRPM is intentionally built from a GitHub source archive, so it
+# does not contain .git. Bun's Config.getGitRevision() otherwise falls back
+# to the literal "unknown" (7 characters), but bun_core::env::GIT_SHA_SHORT
+# requires at least 9 characters and const-evaluation aborts the Rust build.
+# Use the immutable full commit recorded by build-srpm.sh instead.
+mapfile -t UPSTREAM_COMMITS < <(sed -n 's/^upstream_commit=//p' UPSTREAM-SOURCE.txt)
+if [[ "${#UPSTREAM_COMMITS[@]}" -ne 1 || ! "${UPSTREAM_COMMITS[0]}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "UPSTREAM-SOURCE.txt must contain exactly one valid 40-character upstream_commit." >&2
+    cat UPSTREAM-SOURCE.txt >&2 || true
+    exit 1
+fi
+unset BUILDKITE_COMMIT GITHUB_SHA
+export GIT_SHA="${UPSTREAM_COMMITS[0]}"
+printf 'Using upstream Bun Git revision: %s\n' "${GIT_SHA}"
+
 # The source checkout is bind-mounted from the GitHub runner; allow Git to inspect it.
 git config --global --add safe.directory '*'
 
