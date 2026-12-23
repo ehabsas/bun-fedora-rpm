@@ -46,11 +46,41 @@ jobs:
           install -d -m 0700 "${HOME}/.config"
           umask 077
           printf '[copr-cli]\nlogin = %s\nusername = %s\ntoken = %s\ncopr_url = https://copr.fedorainfracloud.org\n' "${COPR_LOGIN}" "${COPR_USERNAME}" "${COPR_TOKEN}" > "${HOME}/.config/copr"
-      - name: Submit once to all four chroots; do not monitor
+      - name: Submit SRPM to all four chroots
+        id: submit
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
           VERSION: ${{ inputs.version }}
         run: |
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
-          copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-1.fc44.src.rpm"
+          set -o pipefail
+          copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-1.fc44.src.rpm" 2>&1 | tee copr-submit.log
+          BUILD_ID="$(sed -nE 's/^Created builds: ([0-9]+).*$/\1/p' copr-submit.log | head -n1)"
+          if [[ ! "${BUILD_ID}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not determine COPR build ID from copr-cli output."
+            cat copr-submit.log
+            exit 1
+          fi
+          echo "build_id=${BUILD_ID}" >> "${GITHUB_OUTPUT}"
+          echo "Submitted COPR build: https://copr.fedorainfracloud.org/coprs/build/${BUILD_ID}"
+
+      - name: Monitor all COPR chroots and diagnose failures
+        env:
+          BUILD_ID: ${{ steps.submit.outputs.build_id }}
+          VERSION: ${{ inputs.version }}
+          COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${VERSION#v}"
+          COPR_OWNER="${COPR_PROJECT%%/*}"
+          COPR_NAME="${COPR_PROJECT#*/}"
+          python3 scripts/wait-for-copr-builds.py \
+            --x86-build "${BUILD_ID}" \
+            --arm-build "${BUILD_ID}" \
+            --version "${VERSION}" \
+            --copr-owner "${COPR_OWNER}" \
+            --copr-project "${COPR_NAME}" \
+            --timeout 14400 \
+            --interval 30 \
+            --publish-timeout 1200 2>&1 | tee copr-monitor.log
