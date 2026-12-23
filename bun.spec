@@ -187,7 +187,29 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     printf '%s  %s\n' "${ICU_SHA256}" "${ICU_DEB}" | sha256sum --check -
     ICU_ROOT="%{_builddir}/llvm-icu70"
     mkdir -p "${ICU_ROOT}"
-    ar p "${ICU_DEB}" data.tar.xz | tar --extract --xz --file - --directory "${ICU_ROOT}"
+    # Ubuntu's archive may use different compression for the data member
+    # (for example data.tar.zst rather than data.tar.xz). Detect the actual
+    # member instead of assuming one compression format.
+    ICU_DATA_MEMBER="$(ar t "${ICU_DEB}" | awk '$0 ~ /^data\\.tar\\.(xz|zst|gz|bz2)$/ { print; exit }')"
+    if [[ -z "${ICU_DATA_MEMBER}" ]]; then
+        echo "Could not find a supported data.tar.* member in ${ICU_DEB}" >&2
+        ar t "${ICU_DEB}" >&2
+        exit 1
+    fi
+    case "${ICU_DATA_MEMBER}" in
+        data.tar.xz)
+            ar p "${ICU_DEB}" "${ICU_DATA_MEMBER}" | tar --extract --xz --file - --directory "${ICU_ROOT}"
+            ;;
+        data.tar.zst)
+            ar p "${ICU_DEB}" "${ICU_DATA_MEMBER}" | tar --extract --zstd --file - --directory "${ICU_ROOT}"
+            ;;
+        data.tar.gz)
+            ar p "${ICU_DEB}" "${ICU_DATA_MEMBER}" | tar --extract --gzip --file - --directory "${ICU_ROOT}"
+            ;;
+        data.tar.bz2)
+            ar p "${ICU_DEB}" "${ICU_DATA_MEMBER}" | tar --extract --bzip2 --file - --directory "${ICU_ROOT}"
+            ;;
+    esac
     ICU_LIB_DIR="${ICU_ROOT}/usr/lib/${ICU_LIB_ARCH}"
     test -e "${ICU_LIB_DIR}/libicuuc.so.70"
     test -e "${ICU_LIB_DIR}/libicui18n.so.70"
