@@ -167,16 +167,50 @@ def main() -> int:
         time.sleep(args.interval)
 
     failures = []
+    diagnostic_sections = []
     for build_id, chroot, _ in targets:
         if last_status[chroot] != "succeeded":
             state = get_chroot(build_id, chroot)
-            details = [
-                state.get("url_build_log"),
-                state.get("url_backend_log"),
-            ]
-            logs = ", ".join(url for url in details if url) or "no log URL returned"
-            failures.append(f"{chroot}={last_status[chroot]} (logs: {logs})")
+            log_urls = [("Build log", state.get("url_build_log")), ("Backend log", state.get("url_backend_log"))]
+            section = [f"### {chroot}: {last_status[chroot]}"]
+            section.append(f"COPR build: https://copr.fedorainfracloud.org/coprs/build/{build_id}")
+            for label, url in log_urls:
+                if not url:
+                    continue
+                section.append(f"{label}: {url}")
+                try:
+                    _, raw = request_bytes(url)
+                    if raw.startswith(b"\x1f\x8b"):
+                        raw = gzip.decompress(raw)
+                    elif raw.startswith(b"BZh"):
+                        raw = bz2.decompress(raw)
+                    elif raw.startswith(b"\xfd7zXZ"):
+                        raw = lzma.decompress(raw)
+                    log_text = raw.decode("utf-8", errors="replace")
+                    lines = log_text.splitlines()
+                    needles = ("error:", "error[", "failed", "failure", "aborting", "rpm build errors", "bad exit status", "traceback", "fatal:", "undefined reference", "no such file", "not found", "killed", "out of memory", "segmentation fault", "command failed", "err:")
+                    hits = [i for i, line in enumerate(lines) if any(n in line.lower() for n in needles)]
+                    selected = set()
+                    for index in hits:
+                        selected.update(range(max(0, index - 2), min(len(lines), index + 3)))
+                    excerpts = [f"{i + 1}: {lines[i]}" for i in sorted(selected)]
+                    if excerpts:
+                        section.append(f"Detected failure context from {label}:")
+                        section.append("<pre>" + "\n".join(excerpts[:100]) + "</pre>")
+                    else:
+                        section.append(f"No standard error marker found in downloaded {label}; inspect the linked full log.")
+                except (urllib.error.URLError, TimeoutError, OSError, EOFError, lzma.LZMAError) as exc:
+                    section.append(f"Could not download {label}: {exc}")
+            diagnostic_sections.append("\n".join(section))
+            urls = ", ".join(url for _, url in log_urls if url) or "no log URL returned"
+            failures.append(f"{chroot}={last_status[chroot]} (logs: {urls})")
     if failures:
+        report = "## COPR build failure diagnosis\n\n" + "\n\n".join(diagnostic_sections) + "\n"
+        summary_path = __import__("os").environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(report)
+        print(report, file=sys.stderr, flush=True)
         raise RuntimeError("COPR chroot build failure(s): " + "; ".join(failures))
 
     publish_deadline = time.monotonic() + args.publish_timeout
