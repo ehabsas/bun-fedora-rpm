@@ -152,7 +152,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     LLVM_ARCHIVE="%{_builddir}/${LLVM_ARCHIVE_ROOT}.tar.xz"
     LLVM_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${LLVM_ARCHIVE_ROOT}.tar.xz"
     curl --fail --show-error --location --retry 3 "${LLVM_URL}" --output "${LLVM_ARCHIVE}"
-    printf '%s  %s\\n' "${LLVM_SHA256}" "${LLVM_ARCHIVE}" | sha256sum --check -
+    printf '%s  %s\n' "${LLVM_SHA256}" "${LLVM_ARCHIVE}" | sha256sum --check -
 
     # Match upstream's selected LLVM tools and Clang resource directory.
     LLVM_ROOT="%{_builddir}/llvm-${LLVM_VERSION}"
@@ -172,7 +172,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
         LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/bin/${llvm_tool}")
     done
     LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/lib/clang/23")
-    tar --extract --xz --file "${LLVM_ARCHIVE}" \\
+    tar --extract --xz --file "${LLVM_ARCHIVE}" \
         --directory "${LLVM_ROOT}" --strip-components=1 "${LLVM_MEMBERS[@]}"
     test -x "${LLVM_ROOT}/bin/clang"
     test -x "${LLVM_ROOT}/bin/clang-23"
@@ -184,7 +184,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     ICU_DEB="%{_builddir}/libicu70_70.1-2_${ICU_DEB_ARCH}.deb"
     ICU_URL="${ICU_MIRROR}/pool/main/i/icu/libicu70_70.1-2_${ICU_DEB_ARCH}.deb"
     curl --fail --show-error --location --retry 3 "${ICU_URL}" --output "${ICU_DEB}"
-    printf '%s  %s\\n' "${ICU_SHA256}" "${ICU_DEB}" | sha256sum --check -
+    printf '%s  %s\n' "${ICU_SHA256}" "${ICU_DEB}" | sha256sum --check -
     ICU_ROOT="%{_builddir}/llvm-icu70"
     mkdir -p "${ICU_ROOT}"
     ar p "${ICU_DEB}" data.tar.xz | tar --extract --xz --file - --directory "${ICU_ROOT}"
