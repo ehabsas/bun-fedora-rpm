@@ -1,20 +1,8 @@
 name: Validate RPM changelog
 
+# The complete validation suite now runs in relinking-validation.yml and reuses
+# its single SRPM. Keep this workflow available for an isolated manual run.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "bun.spec"
-      - "scripts/**"
-      - "tests/**"
-      - ".github/workflows/**"
-  pull_request:
-    paths:
-      - "bun.spec"
-      - "scripts/**"
-      - "tests/**"
-      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
