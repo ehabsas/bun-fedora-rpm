@@ -25,11 +25,8 @@ Source3:        export-relinking-command.ts
 Source4:        README.relinking.md
 Source5:        test-relinking-build.py
 
-BuildRequires:  clang
 BuildRequires:  cmake
-BuildRequires:  cpio
 BuildRequires:  curl
-BuildRequires:  dnf-plugins-core
 BuildRequires:  gcc-c++
 BuildRequires:  git
 BuildRequires:  golang
@@ -38,7 +35,6 @@ BuildRequires:  libatomic-static
 BuildRequires:  libicu-devel
 BuildRequires:  libstdc++-static
 BuildRequires:  libtool
-BuildRequires:  lld
 BuildRequires:  perl
 BuildRequires:  perl-Math-BigInt
 BuildRequires:  pkgconf-pkg-config
@@ -49,7 +45,13 @@ BuildRequires:  sed
 BuildRequires:  tar
 BuildRequires:  unzip
 BuildRequires:  which
+BuildRequires:  xz
+
+%if 0%{?fedora} >= 45
+BuildRequires:  clang
+BuildRequires:  lld
 BuildRequires:  llvm
+%endif
 BuildRequires:  zstd
 
 %description
@@ -109,55 +111,90 @@ unzip -q "${BOOTSTRAP_ZIP}" -d "${BOOTSTRAP_DIR}"
 BOOTSTRAP_BIN="${BOOTSTRAP_DIR}/bun-linux-${UPSTREAM_ARCH}/bun"
 test -x "${BOOTSTRAP_BIN}"
 export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
-# Bun's pinned Rust nightly embeds LLVM 23. Fedora 44 still ships LLVM 22,
-# so fetch Fedora 45's native LLVM 23 RPM toolchain and extract it privately.
-# This avoids changing the Fedora 44 buildroot or linking against Fedora 45
-# runtime libraries. Fedora 45 uses its native LLVM 23 packages.
+# Bun upstream CI pins LLVM 23.1.1 and downloads LLVM's official Linux
+# release archive instead of taking a distro-provided LLVM build. Fedora 44
+# ships LLVM 22, so use the same upstream-pinned toolchain there. This avoids
+# importing Fedora 45 binaries that require GLIBC_2.44 (Fedora 44 has 2.43).
 LLVM_ROOT=/usr
 if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
-    LLVM_RPM_DIR="%{_builddir}/llvm23-rpms"
-    LLVM_EXTRACT_DIR="%{_builddir}/llvm23-extract"
-    LLVM_BIN_DIR="${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/bin"
-    mkdir -p "${LLVM_RPM_DIR}" "${LLVM_EXTRACT_DIR}"
+    LLVM_VERSION="23.1.1"
+    LLVM_BUILD_ARCH=""
+    LLVM_SHA256=""
+    ICU_DEB_ARCH=""
+    ICU_LIB_ARCH=""
+    ICU_SHA256=""
+    ICU_MIRROR=""
 
-    dnf -y download --releasever=45 --resolve \
-        --destdir="${LLVM_RPM_DIR}" clang llvm lld libxml2 libicu
+    case "%{_arch}" in
+        x86_64)
+            LLVM_BUILD_ARCH="X64"
+            LLVM_SHA256="832aeb58d105de1cabc7b982dd2c65de0610f7377df48ae8fc2dd8e97420a15c"
+            ICU_DEB_ARCH="amd64"
+            ICU_LIB_ARCH="x86_64-linux-gnu"
+            ICU_SHA256="58a154f6307289813da2276f900498ef536ae7c0522d2cf31a3c3c5cf62dfd9a"
+            ICU_MIRROR="https://archive.ubuntu.com/ubuntu"
+            ;;
+        aarch64)
+            LLVM_BUILD_ARCH="ARM64"
+            LLVM_SHA256="3fbaaa6a1f147557a4095b9911f8dc2d4c745a11863982f76ee20e248c190a80"
+            ICU_DEB_ARCH="arm64"
+            ICU_LIB_ARCH="aarch64-linux-gnu"
+            ICU_SHA256="ac68372cf4a976e6a206858fd9b28c68e49d37d650b9b8653270038a6e7bc174"
+            ICU_MIRROR="https://ports.ubuntu.com/ubuntu-ports"
+            ;;
+        *)
+            echo "Unsupported Fedora 44 architecture: %{_arch}" >&2
+            exit 1
+            ;;
+    esac
 
-    shopt -s nullglob
-    LLVM_RPMS=("${LLVM_RPM_DIR}"/*.rpm)
-    if [[ "${#LLVM_RPMS[@]}" -eq 0 ]]; then
-        echo "Failed to download Fedora 45 LLVM 23 RPMs." >&2
-        exit 1
-    fi
-    for llvm_rpm in "${LLVM_RPMS[@]}"; do
-        rpm_arch="$(rpm -qp --qf '%%{ARCH}' "${llvm_rpm}")"
-        rpm_name="$(rpm -qp --qf '%%{NAME}' "${llvm_rpm}")"
-        if [[ "${rpm_arch}" != "%{_arch}" ]]; then
-            continue
-        fi
-        # --resolve also downloads system dependencies (including glibc).
-        # Extract only native LLVM toolchain RPMs to avoid shadowing the buildroot.
-        if [[ ! "${rpm_name}" =~ ^(clang|llvm|lld|libxml2|libicu)(-|$) ]]; then
-            continue
-        fi
-        rpm2cpio "${llvm_rpm}" | (
-            cd "${LLVM_EXTRACT_DIR}"
-            cpio --extract --make-directories --quiet --no-absolute-filenames
-        )
+    LLVM_ARCHIVE_ROOT="LLVM-${LLVM_VERSION}-Linux-${LLVM_BUILD_ARCH}"
+    LLVM_ARCHIVE="%{_builddir}/${LLVM_ARCHIVE_ROOT}.tar.xz"
+    LLVM_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${LLVM_ARCHIVE_ROOT}.tar.xz"
+    curl --fail --show-error --location --retry 3 "${LLVM_URL}" --output "${LLVM_ARCHIVE}"
+    printf '%s  %s\\n' "${LLVM_SHA256}" "${LLVM_ARCHIVE}" | sha256sum --check -
+
+    # Match upstream's selected LLVM tools and Clang resource directory.
+    LLVM_ROOT="%{_builddir}/llvm-${LLVM_VERSION}"
+    mkdir -p "${LLVM_ROOT}"
+    LLVM_TOOLS=(
+        clang-23 clang clang++ clang-cl clang-cpp clang-format clang-tidy
+        lld ld.lld ld64.lld lld-link wasm-ld
+        llvm-ar llvm-ranlib llvm-lib llvm-dlltool
+        llvm-objcopy llvm-strip llvm-install-name-tool llvm-bitcode-strip
+        llvm-nm llvm-readobj llvm-readelf llvm-objdump llvm-otool llvm-size llvm-strings
+        llvm-cxxfilt llvm-undname llvm-symbolizer llvm-addr2line llvm-dwarfdump llvm-config
+        llvm-cov llvm-profdata
+        dsymutil llvm-lipo llvm-rc llvm-windres llvm-mt llvm-ml llvm-cvtres llvm-pdbutil
+    )
+    LLVM_MEMBERS=()
+    for llvm_tool in "${LLVM_TOOLS[@]}"; do
+        LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/bin/${llvm_tool}")
     done
+    LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/lib/clang/23")
+    tar --extract --xz --file "${LLVM_ARCHIVE}" \\
+        --directory "${LLVM_ROOT}" --strip-components=1 "${LLVM_MEMBERS[@]}"
+    test -x "${LLVM_ROOT}/bin/clang"
+    test -x "${LLVM_ROOT}/bin/clang-23"
+    test -d "${LLVM_ROOT}/lib/clang/23"
 
-    test -x "${LLVM_BIN_DIR}/clang"
-    LLVM_ROOT="${LLVM_EXTRACT_DIR}/toolchain"
-    mkdir -p "${LLVM_ROOT}/bin" "${LLVM_ROOT}/lib"
-    ln -sfn "${LLVM_EXTRACT_DIR}/usr/lib64/clang" "${LLVM_ROOT}/lib/clang"
-    for llvm_tool in "${LLVM_BIN_DIR}"/*; do
-        [[ -x "${llvm_tool}" ]] || continue
-        ln -sfn "${llvm_tool}" "${LLVM_ROOT}/bin/$(basename "${llvm_tool}")"
-    done
-    export LD_LIBRARY_PATH="${LLVM_EXTRACT_DIR}/usr/lib64/llvm23/lib:${LLVM_EXTRACT_DIR}/usr/lib64:${LD_LIBRARY_PATH:-}"
+    # Upstream documents that its LLVM 23.1.1 lld/llvm-mt binaries use ICU 70.
+    # Keep that compatibility library private to the build; never replace
+    # Fedora 44's system ICU libraries.
+    ICU_DEB="%{_builddir}/libicu70_70.1-2_${ICU_DEB_ARCH}.deb"
+    ICU_URL="${ICU_MIRROR}/pool/main/i/icu/libicu70_70.1-2_${ICU_DEB_ARCH}.deb"
+    curl --fail --show-error --location --retry 3 "${ICU_URL}" --output "${ICU_DEB}"
+    printf '%s  %s\\n' "${ICU_SHA256}" "${ICU_DEB}" | sha256sum --check -
+    ICU_ROOT="%{_builddir}/llvm-icu70"
+    mkdir -p "${ICU_ROOT}"
+    ar p "${ICU_DEB}" data.tar.xz | tar --extract --xz --file - --directory "${ICU_ROOT}"
+    ICU_LIB_DIR="${ICU_ROOT}/usr/lib/${ICU_LIB_ARCH}"
+    test -e "${ICU_LIB_DIR}/libicuuc.so.70"
+    test -e "${ICU_LIB_DIR}/libicui18n.so.70"
+
+    export LD_LIBRARY_PATH="${ICU_LIB_DIR}:${LD_LIBRARY_PATH:-}"
     export PATH="${LLVM_ROOT}/bin:${PATH}"
 fi
-
 export BUN_TOOLCHAIN_LLVM="${LLVM_ROOT}"
 CLANG_LLVM_MAJOR="$(clang --version | sed -n '1s/.*version \([0-9][0-9]*\).*/\1/p')"
 RUST_LLVM_MAJOR="$(rustc --version --verbose | sed -n 's/^LLVM version: \([0-9][0-9]*\).*/\1/p')"
