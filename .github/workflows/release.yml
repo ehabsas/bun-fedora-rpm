@@ -1,6 +1,10 @@
 name: Fully automated Bun RPM release
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/relinking-status"
   schedule:
     - cron: "0 1 * * *"
     - cron: "0 2 * * *"
@@ -67,6 +71,8 @@ jobs:
           set -Eeuo pipefail
           if [[ -n "${INPUT_VERSION}" ]]; then
             VERSION="${INPUT_VERSION#v}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
           else
             TAG="$(gh api repos/oven-sh/bun/releases/latest --jq '.tag_name')"
             VERSION="${TAG#bun-v}"
