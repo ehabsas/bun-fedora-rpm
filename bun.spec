@@ -190,7 +190,7 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     # Ubuntu's archive may use different compression for the data member
     # (for example data.tar.zst rather than data.tar.xz). Detect the actual
     # member instead of assuming one compression format.
-    ICU_DATA_MEMBER="$(ar t "${ICU_DEB}" | awk '$0 ~ /^data\\.tar\\.(xz|zst|gz|bz2)$/ { print; exit }')"
+    ICU_DATA_MEMBER="$(ar t "${ICU_DEB}" | grep -E '^data[.]tar[.](xz|zst|gz|bz2)$' | head -n 1 || true)"
     if [[ -z "${ICU_DATA_MEMBER}" ]]; then
         echo "Could not find a supported data.tar.* member in ${ICU_DEB}" >&2
         ar t "${ICU_DEB}" >&2
