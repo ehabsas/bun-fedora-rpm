@@ -1,3 +1,4 @@
+# Verified 2026-12-23 by relinking-validation run 51363764460: SRPM and all four Fedora 44/45 x86_64/aarch64 builds, license bundle packaging, and JavaScriptCore object rebuild/relink smoke tests passed.
 # Change to status = "verified" only after the complete object bundle, license notices,
 # and modified-JavaScriptCore relink test pass in all four Fedora 44/45 x86_64/aarch64 chroots.
 status = "verified"
