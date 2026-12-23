@@ -1,19 +1,21 @@
 name: Validate Bun LGPL relinking bundle
 
 on:
+  # The full four-chroot source build is intentionally limited to changes that
+  # can affect the relinking bundle itself. Ordinary pushes use the fast CI.
   push:
     branches: [main]
     paths:
-      - "bun.spec"
-      - "scripts/**"
-      - "tests/**"
-      - ".github/workflows/**"
+      - "scripts/build-relinking-bundle.sh"
+      - "scripts/export-relinking-command.ts"
+      - "scripts/test-relinking-build.py"
+      - "README.relinking.md"
   pull_request:
     paths:
-      - "bun.spec"
-      - "scripts/**"
-      - "tests/**"
-      - ".github/workflows/**"
+      - "scripts/build-relinking-bundle.sh"
+      - "scripts/export-relinking-command.ts"
+      - "scripts/test-relinking-build.py"
+      - "README.relinking.md"
   workflow_dispatch:
     inputs:
       version:
@@ -48,7 +50,6 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          bash -n scripts/build-srpm.sh
           while IFS= read -r -d '' script; do
             bash -n "${script}"
           done < <(find scripts -type f -name '*.sh' -print0)
