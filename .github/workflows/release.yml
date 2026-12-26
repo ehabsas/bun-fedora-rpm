@@ -34,6 +34,7 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       should_build: ${{ steps.resolve.outputs.should_build || 'false' }}
+      should_submit_copr: ${{ steps.resolve.outputs.should_submit_copr || 'false' }}
       release_exists: ${{ steps.resolve.outputs.release_exists }}
       base_sha: ${{ steps.resolve.outputs.base_sha }}
       rpm_release: ${{ steps.resolve.outputs.rpm_release }}
@@ -67,48 +68,67 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [[ -n "${INPUT_VERSION}" ]]; then
-            VERSION="${INPUT_VERSION#v}"
-          elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
-          else
-            TAG="$(gh api repos/oven-sh/bun/releases/latest --jq '.tag_name')"
-            VERSION="${TAG#bun-v}"
+            VERSION="${INPUT_VERSION#bun-v}"
             VERSION="${VERSION#v}"
+            echo "Using explicitly requested Bun version: ${VERSION}"
+          else
+            # The official Bun GitHub release is the sole automatic version source.
+            # Do not fall back to the packaging SPEC if the API is unavailable.
+            UPSTREAM_TAG="$(gh api repos/oven-sh/bun/releases/latest --jq '.tag_name')"
+            if [[ ! "${UPSTREAM_TAG}" =~ ^bun-v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Could not resolve a valid latest stable Bun release tag from oven-sh/bun (received: '${UPSTREAM_TAG}')." >&2
+              exit 1
+            fi
+            VERSION="${UPSTREAM_TAG#bun-v}"
           fi
 
           [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
-            echo "Invalid Bun version: ${VERSION}" >&2
+            echo "::error::Invalid Bun version: ${VERSION}" >&2
             exit 1
           }
           TAG="bun-v${VERSION}"
           SHOULD_BUILD=true
+          SHOULD_SUBMIT_COPR=false
           RELEASE_EXISTS=false
           COPR_SUCCESS=false
+          SRPM_EXISTS=false
           RPM_RELEASE=1
           ASSET_NAMES=""
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_EXISTS=true
             ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
-            EXISTING_RELEASE="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\\.fc44\\.src\\.rpm$/\\1/p" <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
-            if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
-            if [[ -n "${EXISTING_RELEASE}" ]] && grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
+            EXISTING_RELEASE="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
+            if [[ -n "${EXISTING_RELEASE}" ]]; then
+              RPM_RELEASE="${EXISTING_RELEASE}"
+              SRPM_EXISTS=true
+            fi
+            if [[ "${SRPM_EXISTS}" == "true" ]] && grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
           fi
 
           if [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" != "true" ]]; then
             SHOULD_BUILD=false
-            echo "Bun ${VERSION} already has a verified COPR success marker; skipping."
+            echo "Bun ${VERSION}-${RPM_RELEASE} already has a verified COPR success marker; skipping."
           elif [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" == "true" ]]; then
             RPM_RELEASE="$((RPM_RELEASE + 1))"
+            SHOULD_SUBMIT_COPR=true
             echo "Forced rebuild after successful publication; using RPM release ${RPM_RELEASE}."
-          elif [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" != "true" ]]; then
-            echo "GitHub Release exists without COPR-SUCCESS.json; retrying with RPM release ${RPM_RELEASE}."
+          elif [[ "${RELEASE_EXISTS}" == "true" && "${SRPM_EXISTS}" == "true" ]]; then
+            # Reuse the already-published SRPM and retry only COPR publication.
+            SHOULD_BUILD=false
+            SHOULD_SUBMIT_COPR=true
+            echo "Found existing SRPM bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm without a matching COPR success marker; retrying COPR only."
+          else
+            # A new release, or an incomplete GitHub release with no reusable SRPM.
+            SHOULD_BUILD=true
+            SHOULD_SUBMIT_COPR=true
+            echo "A reusable SRPM was not found; building and publishing one before COPR submission."
           fi
-
           # Never publish until the source-built LGPL relinking bundle has passed
           # an independent JavaScriptCore object rebuild and relink test.
           if ! scripts/check-relinking-status.sh; then
             SHOULD_BUILD=false
+            SHOULD_SUBMIT_COPR=false
             {
               echo "## Bun release blocked by LGPL relinking requirements"
               echo
@@ -123,6 +143,7 @@ jobs:
             echo "version=${VERSION}"
             echo "tag=${TAG}"
             echo "should_build=${SHOULD_BUILD}"
+            echo "should_submit_copr=${SHOULD_SUBMIT_COPR}"
             echo "release_exists=${RELEASE_EXISTS}"
           } >> "${GITHUB_OUTPUT}"
 
@@ -285,7 +306,10 @@ jobs:
   copr:
     name: Submit SRPM to COPR
     needs: [resolve, publish]
-    if: needs.resolve.outputs.should_build == 'true' && needs.publish.result == 'success'
+    if: >-
+      always() &&
+      needs.resolve.outputs.should_submit_copr == 'true' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     uses: ./.github/workflows/copr-publish.yml
     with:
       version: ${{ needs.resolve.outputs.version }}

@@ -144,6 +144,9 @@ if [[ ! "${UPSTREAM_LLVM_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Invalid upstream LLVM version pin: ${UPSTREAM_LLVM_VERSION}" >&2
     exit 1
 fi
+# Avoid shell %% parameter expansion here: RPM spec parsing consumes %% escapes.
+# The major version is used in the official archive binary/resource paths.
+LLVM_MAJOR="$(cut -d. -f1 <<< "${UPSTREAM_LLVM_VERSION}")"
 if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     LLVM_BUILD_ARCH=""
     ICU_DEB_ARCH=""
@@ -221,7 +224,7 @@ PY
     LLVM_ROOT="%{_builddir}/llvm-${LLVM_VERSION}"
     mkdir -p "${LLVM_ROOT}"
     LLVM_TOOLS=(
-        "clang-${UPSTREAM_LLVM_VERSION%%.*}" clang clang++ clang-cl clang-cpp clang-format clang-tidy
+        "clang-${LLVM_MAJOR}" clang clang++ clang-cl clang-cpp clang-format clang-tidy
         lld ld.lld ld64.lld lld-link wasm-ld
         llvm-ar llvm-ranlib llvm-lib llvm-dlltool
         llvm-objcopy llvm-strip llvm-install-name-tool llvm-bitcode-strip
@@ -234,12 +237,12 @@ PY
     for llvm_tool in "${LLVM_TOOLS[@]}"; do
         LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/bin/${llvm_tool}")
     done
-    LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/lib/clang/${UPSTREAM_LLVM_VERSION%%.*}")
+    LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/lib/clang/${LLVM_MAJOR}")
     tar --extract --xz --file "${LLVM_ARCHIVE}" \
         --directory "${LLVM_ROOT}" --strip-components=1 "${LLVM_MEMBERS[@]}"
     test -x "${LLVM_ROOT}/bin/clang"
-    test -x "${LLVM_ROOT}/bin/clang-${UPSTREAM_LLVM_VERSION%%.*}"
-    test -d "${LLVM_ROOT}/lib/clang/${UPSTREAM_LLVM_VERSION%%.*}"
+    test -x "${LLVM_ROOT}/bin/clang-${LLVM_MAJOR}"
+    test -d "${LLVM_ROOT}/lib/clang/${LLVM_MAJOR}"
 
     # Upstream documents that its LLVM 23.1.1 lld/llvm-mt binaries use ICU 70.
     # Keep that compatibility library private to the build; never replace
