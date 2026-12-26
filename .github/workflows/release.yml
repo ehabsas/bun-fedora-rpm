@@ -136,7 +136,7 @@ jobs:
         with:
           ref: main
 
-      - uses:       - name: Run changelog regression tests
+      - name: Run changelog regression tests
         run: python3 -m unittest discover -s tests -v
 
       - name: Generate complete upstream changelog and SPEC
