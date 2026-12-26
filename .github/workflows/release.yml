@@ -246,7 +246,7 @@ jobs:
           set -Eeuo pipefail
           cd release-assets
           for f in "bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" bun.spec "changelog-${VERSION}.txt"; do test -s "$f"; done
-          printf 'Bun %s; one SRPM for Fedora 44/45 x86_64/aarch64\n' "${VERSION}" > BUILDINFO
+          printf 'Bun %s-%s; one SRPM for Fedora 44/45 x86_64/aarch64\n' "${VERSION}" "${RPM_RELEASE}" > BUILDINFO
           CHECKSUMS_TMP="$(mktemp)"
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > "${CHECKSUMS_TMP}"
           mv "${CHECKSUMS_TMP}" SHA256SUMS
@@ -259,12 +259,15 @@ jobs:
           RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
         run: |
           set -Eeuo pipefail
-          NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds all binary RPMs; GitHub Actions stops after submission."
+          NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds and verifies all four binary RPM variants before marking the release complete."
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
             gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
           else
             gh release create "${TAG}" release-assets/* --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
+          fi
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' | grep -Fxq "COPR-SUCCESS.json"; then
+            gh release delete-asset "${TAG}" COPR-SUCCESS.json --yes --repo "${GITHUB_REPOSITORY}"
           fi
       - name: Commit generated SPEC to main
         env:
