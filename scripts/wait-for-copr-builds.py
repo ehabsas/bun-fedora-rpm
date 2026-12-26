@@ -137,21 +137,34 @@ def main() -> int:
     deadline = time.monotonic() + args.timeout
     last_status = {}
 
+    transient_errors = {}
     while True:
         all_terminal = True
         for build_id, chroot, _ in targets:
-            state = get_chroot(build_id, chroot)
-            status = chroot_status(state)
-            if not status:
-                raise RuntimeError(
-                    f"COPR returned no status for build {build_id}, chroot {chroot}: "
-                    f"{json.dumps(state, sort_keys=True)}"
-                )
-            if last_status.get(chroot) != status:
-                print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
-                last_status[chroot] = status
-            if not is_terminal(status):
+            try:
+                state = get_chroot(build_id, chroot)
+                status = chroot_status(state)
+                if not status:
+                    raise RuntimeError(
+                        f"COPR returned no status for build {build_id}, chroot {chroot}: "
+                        f"{json.dumps(state, sort_keys=True)}"
+                    )
+                transient_errors.pop(chroot, None)
+                if last_status.get(chroot) != status:
+                    print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
+                    last_status[chroot] = status
+                if not is_terminal(status):
+                    all_terminal = False
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, RuntimeError) as exc:
                 all_terminal = False
+                message = str(exc)
+                if transient_errors.get(chroot) != message:
+                    print(
+                        f"Temporary COPR status-query failure for {chroot}; will retry: {message}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    transient_errors[chroot] = message
 
         if all_terminal:
             break
@@ -171,9 +184,20 @@ def main() -> int:
     for build_id, chroot, _ in targets:
         if last_status[chroot] != "succeeded":
             state = get_chroot(build_id, chroot)
-            log_urls = [("Build log", state.get("url_build_log")), ("Backend log", state.get("url_backend_log"))]
+            result_url = state.get("result_url")
+            live_log_url = (
+                urllib.parse.urljoin(result_url.rstrip("/") + "/", "builder-live.log.gz")
+                if result_url else None
+            )
+            log_urls = [
+                ("Build log", state.get("url_build_log")),
+                ("Backend log", state.get("url_backend_log")),
+                ("Builder live log", live_log_url),
+            ]
             section = [f"### {chroot}: {last_status[chroot]}"]
             section.append(f"COPR build: https://copr.fedorainfracloud.org/coprs/build/{build_id}")
+            if result_url:
+                section.append(f"Result directory: {result_url}")
             for label, url in log_urls:
                 if not url:
                     continue
