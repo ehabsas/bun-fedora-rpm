@@ -208,7 +208,8 @@ def main() -> int:
         tag, previous, release_date = release_history(args.version, args.token)
         commits, base = commits_between(previous, tag, args.token)
         if args.release < 1:
-            raise ValueError("RPM release number must be a positive integer")\n        entry = render_entry(args.version, release_date, commits, args.release)
+            raise ValueError("RPM release number must be a positive integer")
+        entry = render_entry(args.version, release_date, commits, args.release)
         original = args.spec.read_text(encoding="utf-8")
         updated = update_spec(original, args.version, entry, args.release)
         args.output.parent.mkdir(parents=True, exist_ok=True)
