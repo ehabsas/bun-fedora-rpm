@@ -138,9 +138,9 @@ export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
 # ships LLVM 22, so use the same upstream-pinned toolchain there. This avoids
 # importing Fedora 45 binaries that require GLIBC_2.44 (Fedora 44 has 2.43).
 LLVM_ROOT=/usr
-UPSTREAM_LLVM_VERSION="$(grep -A2 '  llvm: {' scripts/build/ci-images/spec.ts | sed -n 's/.*version: "\\([^"\\]*\\)".*/\\1/p')"
+UPSTREAM_LLVM_VERSION="$(grep -A2 '  llvm: {' scripts/build/ci-images/spec.ts | sed -n 's/.*version: "\([^"]*\)".*/\1/p')"
 UPSTREAM_LLVM_MM="$(cut -d. -f1,2 <<< "${UPSTREAM_LLVM_VERSION}")"
-if [[ ! "${UPSTREAM_LLVM_VERSION}" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+if [[ ! "${UPSTREAM_LLVM_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Invalid upstream LLVM version pin: ${UPSTREAM_LLVM_VERSION}" >&2
     exit 1
 fi
@@ -287,14 +287,14 @@ PY
     export PATH="${LLVM_ROOT}/bin:${PATH}"
 fi
 export BUN_TOOLCHAIN_LLVM="${LLVM_ROOT}"
-CLANG_LLVM_MM="$(clang --version | sed -n '1s/.*version \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
-RUST_LLVM_MM="$(rustc --version --verbose | sed -n 's/^LLVM version: \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
+CLANG_LLVM_MM="$(clang --version | sed -n '1s/.*version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+RUST_LLVM_MM="$(rustc --version --verbose | sed -n 's/^LLVM version: \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
 if [[ "${CLANG_LLVM_MM}" != "${UPSTREAM_LLVM_MM}" || "${RUST_LLVM_MM}" != "${UPSTREAM_LLVM_MM}" ]]; then
-    printf 'Bun upstream pins LLVM %s; clang=%s rustc=%s\n' \\
+    printf 'Bun upstream pins LLVM %s; clang=%s rustc=%s\n' \
         "${UPSTREAM_LLVM_MM}" "${CLANG_LLVM_MM:-unknown}" "${RUST_LLVM_MM:-unknown}" >&2
     exit 1
 fi
-printf 'Verified upstream LLVM pin %s: clang=%s rustc=%s\n' \\
+printf 'Verified upstream LLVM pin %s: clang=%s rustc=%s\n' \
     "${UPSTREAM_LLVM_MM}" "${CLANG_LLVM_MM}" "${RUST_LLVM_MM}"
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
