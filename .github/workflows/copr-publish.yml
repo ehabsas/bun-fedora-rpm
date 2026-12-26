@@ -84,6 +84,7 @@ jobs:
             --x86-build "${BUILD_ID}" \
             --arm-build "${BUILD_ID}" \
             --version "${VERSION}" \
+            --release "${RPM_RELEASE}" \
             --copr-owner "${COPR_OWNER}" \
             --copr-project "${COPR_NAME}" \
             --timeout 14400 \
