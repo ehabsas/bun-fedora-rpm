@@ -135,7 +135,9 @@ def useful_subject(message: str) -> str | None:
         return None
     subject = re.sub(r"\s+\(#\d+\)$", "", subject).strip()
     subject = re.sub(r"\s+", " ", subject)
-    return subject[:240]
+    # Commit subjects are untrusted input: escape RPM macro introducers
+    # only after applying the display-length limit.
+    return subject[:240].replace("%", "%%")
 
 
 def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> str:
