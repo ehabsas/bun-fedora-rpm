@@ -263,9 +263,11 @@ def main() -> int:
                             f"COPR build succeeded but API has no {package_name} "
                             f"{args.version}-{args.release}/{arch} package"
                         )
+                    fedora_version = chroot.split("-", 1)[1].split("_", 1)[0]
+                    full_rpm_release = f"{args.release}.fc{fedora_version}"
                     rpm_url = public_repo_has_rpm(
                         args.copr_owner, args.copr_project, chroot, package_name,
-                        args.version, args.release, arch, build_id
+                        args.version, full_rpm_release, arch, build_id
                     )
                     if not rpm_url:
                         raise RuntimeError(
