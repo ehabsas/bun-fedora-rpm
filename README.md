@@ -47,11 +47,11 @@ The **Fully automated Bun RPM release** workflow:
 4. Publishes a GitHub Release containing the SRPM, generated SPEC, upstream-derived changelog, build metadata, and SHA256 checksums.
 5. Submits that exact SRPM to COPR for all four target chroots.
 
-The workflow can run on its schedule, when the relinking publication gate changes on `main`, or manually through **Actions → Fully automated Bun RPM release**. A manual run accepts an optional version and a `force` option to rebuild an existing release.
+The workflow checks upstream on an hourly schedule from 04:00 Cairo time onward, when the relinking publication gate changes on `main`, or manually through **Actions → Fully automated Bun RPM release**. Scheduled checks keep retrying until a `COPR-SUCCESS-<release>.json` marker confirms all four chroots and the public RPM metadata. A manual run accepts an optional version and a `force` option; a forced rebuild after a successful publication increments the RPM Release number so DNF can see it as an upgrade.
 
-**Important: COPR submission is asynchronous.** GitHub Actions waits for COPR to accept the SRPM submission, but does not monitor the resulting chroot builds or verify that their binary RPMs have finished publishing. Check the COPR build page for the final status of all four chroots.
+**COPR submission is asynchronous, but it is monitored.** GitHub Actions waits for all four chroots to reach terminal states, retries temporary COPR API/network errors, and then verifies that both `bun` and `bun-relinking` RPMs for the exact version-release are present in public repository metadata and downloadable. Only after all checks pass does it attach `COPR-SUCCESS-<release>.json` to the GitHub Release. A failed or interrupted COPR build leaves that marker absent, so the next scheduled run retries rather than treating the GitHub Release as complete.
 
-If submission needs to be retried after a GitHub Release already exists, run **Actions → Submit Bun SRPM to COPR** with that release's version. The workflow reuses the SRPM attached to the existing GitHub Release; it does not rebuild it.
+If submission needs to be retried after a GitHub Release already exists, run **Actions → Submit Bun SRPM to COPR** with that release's version and the RPM release number in its SRPM filename (usually `1`). The workflow reuses the matching SRPM attached to the existing GitHub Release; it does not rebuild Bun.
 
 ## LGPL relinking materials and validation
 

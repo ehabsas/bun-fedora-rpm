@@ -25,6 +25,17 @@ class ChangelogTests(unittest.TestCase):
             "Bun.serve: fix duplicate content headers",
         )
 
+    def test_commit_subject_escapes_rpm_macro_injection(self):
+        subject = changelog.useful_subject(
+            "fix: handle %(touch PWNED) in parser"
+        )
+        self.assertEqual(subject, "fix: handle %%(touch PWNED) in parser")
+
+    def test_commit_subject_is_truncated_before_percent_escaping(self):
+        subject = changelog.useful_subject("fix: " + ("x" * 234) + "%")
+        self.assertEqual(len(subject), 241)
+        self.assertTrue(subject.endswith("%%"))
+
     def test_render_uses_github_commit_messages_and_groups(self):
         commits = [
             {"sha": "abcdef012345", "commit": {"message": "Bun.serve: fix duplicate headers (#2)"}},
@@ -52,6 +63,13 @@ class ChangelogTests(unittest.TestCase):
         self.assertLess(result.index("1.5.0-1"), result.index("1.4.5-1"))
         self.assertIn("- Previous entry", result)
         self.assertEqual(changelog.update_spec(result, "1.5.0", entry), result)
+        release_two = "* Fri Dec 18 2026 Packager - 1.5.0-2\n- Rebuilt packaging fixes"
+        result_two = changelog.update_spec(source, "1.5.0", release_two, 2)
+        self.assertIn("1.5.0-2", result_two)
+        self.assertEqual(
+            changelog.update_spec(result_two, "1.5.0", release_two, 2),
+            result_two,
+        )
 
     def test_fails_if_no_user_facing_changes(self):
         with self.assertRaises(RuntimeError):

@@ -78,7 +78,7 @@ def unpack_metadata(href: str, data: bytes):
     return data
 
 
-def public_repo_has_rpm(owner: str, project: str, chroot: str, version: str, arch: str, build_id: int):
+def public_repo_has_rpm(owner: str, project: str, chroot: str, package_name: str, version: str, release: str, arch: str, build_id: int):
     base = f"{REPO}/{urllib.parse.quote(owner, safe='@')}/{urllib.parse.quote(project)}/{chroot}/"
     cache_buster = f"?build={build_id}&check={int(time.time())}"
     _, repomd_data = request_bytes(base + "repodata/repomd.xml" + cache_buster)
@@ -106,9 +106,10 @@ def public_repo_has_rpm(owner: str, project: str, chroot: str, version: str, arc
         if version_node is None or location_node is None:
             continue
         if (
-            name == "bun"
+            name == package_name
             and arch_name == arch
             and version_node.attrib.get("ver") == version
+            and version_node.attrib.get("rel") == release
         ):
             rpm_url = urllib.parse.urljoin(base, location_node.attrib["href"])
             request_bytes(rpm_url, method="HEAD")
@@ -121,6 +122,7 @@ def main() -> int:
     parser.add_argument("--x86-build", type=int, required=True)
     parser.add_argument("--arm-build", type=int, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--release", required=True)
     parser.add_argument("--copr-owner", required=True)
     parser.add_argument("--copr-project", required=True)
     parser.add_argument("--timeout", type=int, default=14400)
@@ -136,22 +138,38 @@ def main() -> int:
     ]
     deadline = time.monotonic() + args.timeout
     last_status = {}
+    last_state = {}
 
+    transient_errors = {}
+    timed_out_message = None
     while True:
         all_terminal = True
         for build_id, chroot, _ in targets:
-            state = get_chroot(build_id, chroot)
-            status = chroot_status(state)
-            if not status:
-                raise RuntimeError(
-                    f"COPR returned no status for build {build_id}, chroot {chroot}: "
-                    f"{json.dumps(state, sort_keys=True)}"
-                )
-            if last_status.get(chroot) != status:
-                print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
-                last_status[chroot] = status
-            if not is_terminal(status):
+            try:
+                state = get_chroot(build_id, chroot)
+                last_state[chroot] = state
+                status = chroot_status(state)
+                if not status:
+                    raise RuntimeError(
+                        f"COPR returned no status for build {build_id}, chroot {chroot}: "
+                        f"{json.dumps(state, sort_keys=True)}"
+                    )
+                transient_errors.pop(chroot, None)
+                if last_status.get(chroot) != status:
+                    print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
+                    last_status[chroot] = status
+                if not is_terminal(status):
+                    all_terminal = False
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, RuntimeError) as exc:
                 all_terminal = False
+                message = str(exc)
+                if transient_errors.get(chroot) != message:
+                    print(
+                        f"Temporary COPR status-query failure for {chroot}; will retry: {message}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    transient_errors[chroot] = message
 
         if all_terminal:
             break
@@ -161,19 +179,32 @@ def main() -> int:
                 for _, chroot, _ in targets
                 if not is_terminal(last_status.get(chroot, ""))
             ]
-            raise RuntimeError(
+            timed_out_message = (
                 f"Timed out after {args.timeout}s waiting for COPR: {', '.join(pending)}"
             )
+            break
         time.sleep(args.interval)
 
     failures = []
     diagnostic_sections = []
     for build_id, chroot, _ in targets:
-        if last_status[chroot] != "succeeded":
-            state = get_chroot(build_id, chroot)
-            log_urls = [("Build log", state.get("url_build_log")), ("Backend log", state.get("url_backend_log"))]
-            section = [f"### {chroot}: {last_status[chroot]}"]
+        if last_status.get(chroot) != "succeeded":
+            status = last_status.get(chroot, "unknown")
+            state = last_state.get(chroot, {})
+            result_url = state.get("result_url")
+            live_log_url = (
+                urllib.parse.urljoin(result_url.rstrip("/") + "/", "builder-live.log.gz")
+                if result_url else None
+            )
+            log_urls = [
+                ("Build log", state.get("url_build_log")),
+                ("Backend log", state.get("url_backend_log")),
+                ("Builder live log", live_log_url),
+            ]
+            section = [f"### {chroot}: {status}"]
             section.append(f"COPR build: https://copr.fedorainfracloud.org/coprs/build/{build_id}")
+            if result_url:
+                section.append(f"Result directory: {result_url}")
             for label, url in log_urls:
                 if not url:
                     continue
@@ -203,7 +234,9 @@ def main() -> int:
                     section.append(f"Could not download {label}: {exc}")
             diagnostic_sections.append("\n".join(section))
             urls = ", ".join(url for _, url in log_urls if url) or "no log URL returned"
-            failures.append(f"{chroot}={last_status[chroot]} (logs: {urls})")
+            failures.append(f"{chroot}={status} (logs: {urls})")
+    if timed_out_message:
+        failures.append(timed_out_message)
     if failures:
         report = "## COPR build failure diagnosis\n\n" + "\n\n".join(diagnostic_sections) + "\n"
         summary_path = __import__("os").environ.get("GITHUB_STEP_SUMMARY")
@@ -222,26 +255,33 @@ def main() -> int:
                 continue
             try:
                 packages = get_packages(build_id, chroot)
-                bun_packages = [
-                    item for item in packages
-                    if item.get("name") == "bun"
-                    and item.get("version") == args.version
-                    and item.get("arch") == arch
-                ]
-                if not bun_packages:
-                    raise RuntimeError(
-                        f"COPR build succeeded but API has no Bun {args.version}/{arch} package"
+                for package_name in ("bun", "bun-relinking"):
+                    built = [
+                        item for item in packages
+                        if item.get("name") == package_name
+                        and item.get("version") == args.version
+                        and str(item.get("release", "")).split(".", 1)[0] == args.release
+                        and item.get("arch") == arch
+                    ]
+                    if not built:
+                        raise RuntimeError(
+                            f"COPR build succeeded but API has no {package_name} "
+                            f"{args.version}-{args.release}/{arch} package"
+                        )
+                    fedora_version = chroot.split("-", 1)[1].split("_", 1)[0]
+                    full_rpm_release = f"{args.release}.fc{fedora_version}"
+                    rpm_url = public_repo_has_rpm(
+                        args.copr_owner, args.copr_project, chroot, package_name,
+                        args.version, full_rpm_release, arch, build_id
                     )
-                rpm_url = public_repo_has_rpm(
-                    args.copr_owner, args.copr_project, chroot, args.version, arch, build_id
-                )
-                if not rpm_url:
-                    raise RuntimeError(
-                        f"Bun {args.version}/{arch} is not yet present in public repository metadata"
-                    )
-                print(f"Published RPM verified: {chroot} -> {rpm_url}", flush=True)
+                    if not rpm_url:
+                        raise RuntimeError(
+                            f"{package_name} {args.version}-{args.release}/{arch} "
+                            "is not yet present in public repository metadata"
+                        )
+                    print(f"Published RPM verified: {chroot} {package_name} -> {rpm_url}", flush=True)
                 verified.add(chroot)
-            except (RuntimeError, urllib.error.URLError, TimeoutError, ET.ParseError, OSError) as exc:
+            except (RuntimeError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, ET.ParseError, OSError) as exc:
                 last_errors[chroot] = str(exc)
                 print(f"Waiting for COPR publication on {chroot}: {exc}", flush=True)
 
@@ -258,7 +298,7 @@ def main() -> int:
             )
         time.sleep(args.interval)
 
-    print("All four COPR chroots succeeded; all four Bun RPMs are present in public repo metadata and downloadable.")
+    print("All four COPR chroots succeeded; bun and bun-relinking RPMs for the exact release are present in public metadata and downloadable.")
     return 0
 
 

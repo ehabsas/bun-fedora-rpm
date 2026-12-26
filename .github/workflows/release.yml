@@ -6,8 +6,7 @@ on:
     paths:
       - "packaging/relinking-status"
   schedule:
-    - cron: "0 1 * * *"
-    - cron: "0 2 * * *"
+    - cron: "0 * * * *"
   workflow_dispatch:
     inputs:
       version:
@@ -37,24 +36,22 @@ jobs:
       should_build: ${{ steps.resolve.outputs.should_build || 'false' }}
       release_exists: ${{ steps.resolve.outputs.release_exists }}
       base_sha: ${{ steps.resolve.outputs.base_sha }}
+      rpm_release: ${{ steps.resolve.outputs.rpm_release }}
     steps:
-      - name: Gate scheduled invocation to 04:00 Cairo time
+      - name: Gate scheduled retry window
         id: schedule_gate
         shell: bash
         run: |
           set -Eeuo pipefail
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" && "$(TZ=Africa/Cairo date +%H)" != "04" ]]; then
-            echo "Scheduled invocation is outside 04:00 Cairo time; skipping this seasonal UTC slot."
+          HOUR="$(TZ=Africa/Cairo date +%H)"
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" && "${HOUR}" -lt 4 ]]; then
+            echo "Cairo time is before 04:00; waiting for the next hourly retry."
             echo "run_allowed=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           echo "run_allowed=true" >> "${GITHUB_OUTPUT}"
-          echo "Release check started."
-          echo "Event: ${GITHUB_EVENT_NAME}"
-          echo "UTC: $(date -u --iso-8601=seconds)"
           echo "Cairo: $(TZ=Africa/Cairo date --iso-8601=seconds)"
-      - uses: actions/checkout@v4
-        if: steps.schedule_gate.outputs.run_allowed == 'true'
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: main
           fetch-depth: 0
@@ -86,13 +83,26 @@ jobs:
           TAG="bun-v${VERSION}"
           SHOULD_BUILD=true
           RELEASE_EXISTS=false
+          COPR_SUCCESS=false
+          RPM_RELEASE=1
+          ASSET_NAMES=""
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_EXISTS=true
-            if [[ "${FORCE}" != "true" ]]; then
-              SHOULD_BUILD=false
-              echo "GitHub Release ${TAG} already exists; skipping build and preserving its assets."
-            fi
+            ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+            EXISTING_RELEASE="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\\.fc44\\.src\\.rpm$/\\1/p" <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
+            if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
+            if [[ -n "${EXISTING_RELEASE}" ]] && grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
+          fi
+
+          if [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" != "true" ]]; then
+            SHOULD_BUILD=false
+            echo "Bun ${VERSION} already has a verified COPR success marker; skipping."
+          elif [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" == "true" ]]; then
+            RPM_RELEASE="$((RPM_RELEASE + 1))"
+            echo "Forced rebuild after successful publication; using RPM release ${RPM_RELEASE}."
+          elif [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" != "true" ]]; then
+            echo "GitHub Release exists without COPR-SUCCESS.json; retrying with RPM release ${RPM_RELEASE}."
           fi
 
           # Never publish until the source-built LGPL relinking bundle has passed
@@ -108,6 +118,7 @@ jobs:
           fi
 
           {
+            echo "rpm_release=${RPM_RELEASE}"
             echo "base_sha=$(git rev-parse HEAD)"
             echo "version=${VERSION}"
             echo "tag=${TAG}"
@@ -121,13 +132,9 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: main
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
 
       - name: Run changelog regression tests
         run: python3 -m unittest discover -s tests -v
@@ -135,18 +142,21 @@ jobs:
       - name: Generate complete upstream changelog and SPEC
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
           python3 scripts/generate-rpm-changelog.py \
             --version "${VERSION}" \
+            --release "${RPM_RELEASE}" \
             --spec bun.spec \
             --output bun.spec.generated \
             --token "${GITHUB_TOKEN}"
           mv bun.spec.generated bun.spec
+          python3 scripts/sanitize-rpm-changelog.py --spec bun.spec
 
-          python3 - "${VERSION}" <<'PY'
+          python3 - "${VERSION}" "${RPM_RELEASE}" <<'PY'
           from pathlib import Path
           import sys
 
@@ -164,16 +174,17 @@ jobs:
                   if entries > 1:
                       break
               lines.append(line)
-          if not lines or f"- {version}-1" not in lines[0]:
+          rpm_release = sys.argv[2]
+          if not lines or f"- {version}-{rpm_release}" not in lines[0]:
               raise SystemExit("Generated changelog does not start with the requested version")
           Path(f"changelog-{version}.txt").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
           PY
 
           grep -q "^Version:[[:space:]]*${VERSION}$" bun.spec
-          grep -q " - ${VERSION}-1$" bun.spec
+          grep -q " - ${VERSION}-${RPM_RELEASE}$" bun.spec
 
       - name: Upload generated packaging inputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bun-generated-spec
           path: |
@@ -188,26 +199,27 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: main
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: bun-generated-spec
           path: generated
       - name: Build one source SRPM from the pinned Bun source
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           cp generated/bun.spec bun.spec
           mkdir -p dist
-          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e GITHUB_TOKEN fedora:44 bash scripts/build-srpm.sh "${VERSION}"
-      - uses: actions/upload-artifact@v4
+          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e RPM_RELEASE -e GITHUB_TOKEN fedora:44 bash scripts/build-srpm.sh "${VERSION}" "${RPM_RELEASE}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bun-srpm
-          path: dist/bun-${{ needs.resolve.outputs.version }}-1.fc44.src.rpm
+          path: dist/bun-${{ needs.resolve.outputs.version }}-${{ needs.resolve.outputs.rpm_release }}.fc44.src.rpm
           if-no-files-found: error
   publish:
     name: Publish one SRPM and packaging metadata
@@ -215,26 +227,27 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: bun-srpm
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: bun-generated-spec
           path: release-assets
       - name: Validate and checksum release assets
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           cd release-assets
-          for f in "bun-${VERSION}-1.fc44.src.rpm" bun.spec "changelog-${VERSION}.txt"; do test -s "$f"; done
-          printf 'Bun %s; one SRPM for Fedora 44/45 x86_64/aarch64\n' "${VERSION}" > BUILDINFO
+          for f in "bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" bun.spec "changelog-${VERSION}.txt"; do test -s "$f"; done
+          printf 'Bun %s-%s; one SRPM for Fedora 44/45 x86_64/aarch64\n' "${VERSION}" "${RPM_RELEASE}" > BUILDINFO
           CHECKSUMS_TMP="$(mktemp)"
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > "${CHECKSUMS_TMP}"
           mv "${CHECKSUMS_TMP}" SHA256SUMS
@@ -244,9 +257,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
         run: |
           set -Eeuo pipefail
-          NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds all binary RPMs; GitHub Actions stops after submission."
+          NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds and verifies all four binary RPM variants before marking the release complete."
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
             gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
@@ -256,6 +270,7 @@ jobs:
       - name: Commit generated SPEC to main
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
           BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
         run: |
           set -Eeuo pipefail
@@ -274,4 +289,9 @@ jobs:
     uses: ./.github/workflows/copr-publish.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
-    secrets: inherit
+      rpm_release: ${{ needs.resolve.outputs.rpm_release }}
+    secrets:
+      COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+      COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+      COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+      COPR_PROJECT: ${{ secrets.COPR_PROJECT }}

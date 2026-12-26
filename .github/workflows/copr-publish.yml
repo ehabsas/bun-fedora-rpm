@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       version: { required: true, type: string }
+      rpm_release: { required: true, type: string }
     secrets:
       COPR_LOGIN: { required: true }
       COPR_TOKEN: { required: true }
@@ -11,13 +12,14 @@ on:
   workflow_dispatch:
     inputs:
       version: { description: Existing release version, required: true, type: string }
+      rpm_release: { description: RPM release number in the attached SRPM filename, required: true, default: "1", type: string }
 permissions:
-  contents: read
+  contents: write
 jobs:
   submit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: main
       - name: Enforce LGPL relinking compliance gate
@@ -26,15 +28,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
         run: |
           VERSION="${VERSION#v}"
           mkdir srpms
-          gh release download "bun-v${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern "bun-${VERSION}-1.fc44.src.rpm" --dir srpms
+          gh release download "bun-v${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern "bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" --dir srpms
       - name: Install COPR CLI
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-pip
-          python3 -m pip install --user --break-system-packages copr-cli
+          python3 -m pip install --user --break-system-packages "copr-cli==2.9"
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
       - name: Configure credentials
         env:
@@ -51,11 +54,12 @@ jobs:
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
           VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
           set -o pipefail
-          copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-1.fc44.src.rpm" 2>&1 | tee copr-submit.log
+          copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" 2>&1 | tee copr-submit.log
           BUILD_ID="$(sed -nE 's/^Created builds: ([0-9]+).*$/\1/p' copr-submit.log | head -n1)"
           if [[ ! "${BUILD_ID}" =~ ^[0-9]+$ ]]; then
             echo "::error::Could not determine COPR build ID from copr-cli output."
@@ -69,6 +73,7 @@ jobs:
         env:
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
           VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
         run: |
           set -Eeuo pipefail
@@ -79,8 +84,22 @@ jobs:
             --x86-build "${BUILD_ID}" \
             --arm-build "${BUILD_ID}" \
             --version "${VERSION}" \
+            --release "${RPM_RELEASE}" \
             --copr-owner "${COPR_OWNER}" \
             --copr-project "${COPR_NAME}" \
             --timeout 14400 \
             --interval 30 \
             --publish-timeout 1200 2>&1 | tee copr-monitor.log
+
+      - name: Record successful COPR publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
+          BUILD_ID: ${{ steps.submit.outputs.build_id }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${VERSION#v}"
+          printf '{\n  "version": "%s",\n  "rpm_release": "%s",\n  "copr_build_id": "%s",\n  "verified_at": "%s"\n}\n' \
+            "${VERSION}" "${RPM_RELEASE}" "${BUILD_ID}" "$(date -u --iso-8601=seconds)" > "COPR-SUCCESS-${RPM_RELEASE}.json"
+          gh release upload "bun-v${VERSION}" "COPR-SUCCESS-${RPM_RELEASE}.json" --clobber --repo "${GITHUB_REPOSITORY}"

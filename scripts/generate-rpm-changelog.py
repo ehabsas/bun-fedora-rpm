@@ -135,10 +135,12 @@ def useful_subject(message: str) -> str | None:
         return None
     subject = re.sub(r"\s+\(#\d+\)$", "", subject).strip()
     subject = re.sub(r"\s+", " ", subject)
-    return subject[:240]
+    # Commit subjects are untrusted input: escape RPM macro introducers
+    # only after applying the display-length limit.
+    return subject[:240].replace("%", "%%")
 
 
-def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> str:
+def render_entry(version: str, release_date: dt.date, commits: list[dict], release_number: int = 1) -> str:
     groups = {"Features and improvements": [], "Bug fixes": [], "Performance": []}
     seen = set()
     for commit in commits:  # GitHub commits API returns newest first.
@@ -166,7 +168,7 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> st
             f"No confidently user-facing commits could be extracted for Bun {version}; "
             "refusing to create a generic or fabricated changelog entry"
         )
-    lines = [f"* {release_date.strftime('%a %b %d %Y')} {PACKAGER} - {version}-1"]
+    lines = [f"* {release_date.strftime('%a %b %d %Y')} {PACKAGER} - {version}-{release_number}"]
     for section, bullets in groups.items():
         if bullets:
             lines.append(f"- {section}:")
@@ -175,7 +177,7 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> st
     return "\n".join(lines)
 
 
-def update_spec(spec_text: str, version: str, entry: str) -> str:
+def update_spec(spec_text: str, version: str, entry: str, release_number: int = 1) -> str:
     if not VERSION_RE.fullmatch(version):
         raise ValueError(f"Invalid Bun version: {version}")
     if spec_text.count("%changelog") != 1:
@@ -187,7 +189,7 @@ def update_spec(spec_text: str, version: str, entry: str) -> str:
         raise ValueError("Could not find exactly one Version field in bun.spec")
     changelog_at = spec_text.index("%changelog") + len("%changelog")
     old = spec_text[changelog_at:].lstrip("\n")
-    if re.search(rf"(?m)^\* .* - {re.escape(version)}-1$", old):
+    if re.search(rf"(?m)^\* .* - {re.escape(version)}-{release_number}$", old):
         return spec_text
     old = re.sub(r"(?m)^\s*# Generated at build time.*\n?", "", old)
     new_tail = "\n" + entry + ("\n\n" + old.rstrip() if old.strip() else "") + "\n"
@@ -197,6 +199,7 @@ def update_spec(spec_text: str, version: str, entry: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
+    parser.add_argument("--release", type=int, default=1)
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--token", default=None)
@@ -204,9 +207,11 @@ def main() -> int:
     try:
         tag, previous, release_date = release_history(args.version, args.token)
         commits, base = commits_between(previous, tag, args.token)
-        entry = render_entry(args.version, release_date, commits)
+        if args.release < 1:
+            raise ValueError("RPM release number must be a positive integer")
+        entry = render_entry(args.version, release_date, commits, args.release)
         original = args.spec.read_text(encoding="utf-8")
-        updated = update_spec(original, args.version, entry)
+        updated = update_spec(original, args.version, entry, args.release)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(updated, encoding="utf-8")
         print(
