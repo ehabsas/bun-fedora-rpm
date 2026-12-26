@@ -138,7 +138,7 @@ export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
 # ships LLVM 22, so use the same upstream-pinned toolchain there. This avoids
 # importing Fedora 45 binaries that require GLIBC_2.44 (Fedora 44 has 2.43).
 LLVM_ROOT=/usr
-UPSTREAM_LLVM_VERSION="$(grep -A2 -E '^[[:space:]]*llvm: \\{' scripts/build/ci-images/spec.ts | sed -nE 's/^[[:space:]]*version: "([^"]+)".*/\\1/p')"
+UPSTREAM_LLVM_VERSION="$(grep -A2 '  llvm: {' scripts/build/ci-images/spec.ts | sed -n 's/.*version: "\\([^"\\]*\\)".*/\\1/p')"
 UPSTREAM_LLVM_MM="$(cut -d. -f1,2 <<< "${UPSTREAM_LLVM_VERSION}")"
 if [[ ! "${UPSTREAM_LLVM_VERSION}" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
     echo "Invalid upstream LLVM version pin: ${UPSTREAM_LLVM_VERSION}" >&2
@@ -204,6 +204,7 @@ PY
         exit 1
     fi
     LLVM_VERSION="${UPSTREAM_TOOLCHAIN_PINS[0]}"
+    [[ "${LLVM_VERSION}" == "${UPSTREAM_LLVM_VERSION}" ]] || { echo "Inconsistent upstream LLVM pin parsing." >&2; exit 1; }
     LLVM_SHA256="${UPSTREAM_TOOLCHAIN_PINS[1]}"
     ICU_DIRECTORY="${UPSTREAM_TOOLCHAIN_PINS[2]}"
     ICU_NAME="${UPSTREAM_TOOLCHAIN_PINS[3]}"
@@ -251,7 +252,8 @@ PY
         curl --fail --show-error --location --retry 3 "${ICU_URL}" --output "${ICU_DEB}"
     fi
     printf '%s  %s\n' "${ICU_SHA256}" "${ICU_DEB}" | sha256sum --check -
-    ICU_ROOT="%{_builddir}/llvm-icu70"
+    ICU_MAJOR="${ICU_NAME#libicu}"
+    ICU_ROOT="%{_builddir}/llvm-icu${ICU_MAJOR}"
     mkdir -p "${ICU_ROOT}"
     # Ubuntu's archive may use different compression for the data member
     # (for example data.tar.zst rather than data.tar.xz). Detect the actual
@@ -277,7 +279,7 @@ PY
             ;;
     esac
     ICU_LIB_DIR="${ICU_ROOT}/usr/lib/${ICU_LIB_ARCH}"
-    ICU_MAJOR="${ICU_NAME#libicu}"
+
     test -e "${ICU_LIB_DIR}/libicuuc.so.${ICU_MAJOR}"
     test -e "${ICU_LIB_DIR}/libicui18n.so.${ICU_MAJOR}"
 
@@ -288,11 +290,11 @@ export BUN_TOOLCHAIN_LLVM="${LLVM_ROOT}"
 CLANG_LLVM_MM="$(clang --version | sed -n '1s/.*version \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
 RUST_LLVM_MM="$(rustc --version --verbose | sed -n 's/^LLVM version: \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
 if [[ "${CLANG_LLVM_MM}" != "${UPSTREAM_LLVM_MM}" || "${RUST_LLVM_MM}" != "${UPSTREAM_LLVM_MM}" ]]; then
-    printf 'Bun upstream pins LLVM %s; clang=%s rustc=%s\\n' \\
+    printf 'Bun upstream pins LLVM %s; clang=%s rustc=%s\n' \\
         "${UPSTREAM_LLVM_MM}" "${CLANG_LLVM_MM:-unknown}" "${RUST_LLVM_MM:-unknown}" >&2
     exit 1
 fi
-printf 'Verified upstream LLVM pin %s: clang=%s rustc=%s\\n' \\
+printf 'Verified upstream LLVM pin %s: clang=%s rustc=%s\n' \\
     "${UPSTREAM_LLVM_MM}" "${CLANG_LLVM_MM}" "${RUST_LLVM_MM}"
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
