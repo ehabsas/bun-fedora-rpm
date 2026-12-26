@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Regression tests for fail-closed COPR submission state."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "copr-submission-state.py"
+
+
+class CoprSubmissionStateTests(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            text=True, capture_output=True, check=False,
+        )
+
+    def test_failed_build_is_permanently_rejected_for_resubmission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0",
+                "rpm_release": "1",
+                "status": "submitted",
+                "copr_build_id": "12345",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "mark-failed", "--version", "1.5.0", "--rpm-release", "1",
+                "--build-id", "12345",
+                "--states", json.dumps({"fedora-44-x86_64": "failed",
+                                        "fedora-45-x86_64": "succeeded"}),
+                "--input", str(state),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "failed")
+            self.assertEqual(saved["chroot_states"]["fedora-44-x86_64"], "failed")
+
+            retry = self.run_cli(
+                "read-submission", "--version", "1.5.0", "--rpm-release", "1",
+                "--input", str(state),
+            )
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("must never be resubmitted", retry.stderr)
+            self.assertIn("incremented RPM release", retry.stderr)
+
+    def test_active_submission_can_still_be_resumed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0",
+                "rpm_release": "2",
+                "status": "submitted",
+                "copr_build_id": "67890",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "read-submission", "--version", "1.5.0", "--rpm-release", "2",
+                "--input", str(state),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "67890")
+
+    def test_mark_failed_rejects_nonterminal_chroots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0",
+                "rpm_release": "1",
+                "status": "submitted",
+                "copr_build_id": "12345",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "mark-failed", "--version", "1.5.0", "--rpm-release", "1",
+                "--build-id", "12345",
+                "--states", json.dumps({"fedora-44-x86_64": "running"}),
+                "--input", str(state),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("every chroot is terminal", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,6 +33,11 @@ def validate_submission(data: dict, version: str, rpm_release: str) -> str:
             f"(status={data.get('status', 'legacy/unknown')!r}, run_id={data.get('run_id', 'unknown')}); "
             "refusing to submit again. Inspect COPR for this SRPM, then resolve the claim manually."
         )
+    if data.get("status") == "failed":
+        raise ValueError(
+            f"COPR build {build_id} for {version}-{rpm_release} previously reached terminal failure; "
+            "this SRPM must never be resubmitted. Build a new SRPM with an incremented RPM release."
+        )
     if data.get("status") not in (None, "submitted"):
         raise ValueError(f"Unexpected submission state {data.get('status')!r} for a recorded build ID")
     return str(build_id)
@@ -70,6 +75,28 @@ def mark_submitted(args: argparse.Namespace) -> None:
                 submitted_at=datetime.now(timezone.utc).isoformat())
     write_json(args.input, data)
 
+def mark_failed(args: argparse.Namespace) -> None:
+    validate_identity(args.version, args.rpm_release)
+    data = load_json(args.input)
+    if data.get("version") != args.version or str(data.get("rpm_release")) != args.rpm_release:
+        raise ValueError("Refusing to mark a claim for a different version or RPM release")
+    if data.get("status") != "submitted" or str(data.get("copr_build_id")) != args.build_id:
+        raise ValueError("Refusing to mark a different or non-submitted COPR build as failed")
+    try:
+        states = json.loads(args.states)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid COPR chroot states JSON: {exc}") from exc
+    if not isinstance(states, dict) or not states:
+        raise ValueError("COPR failure requires a non-empty chroot state map")
+    terminal = {"succeeded", "failed", "canceled", "cancelled", "skipped"}
+    if not all(str(value).lower() in terminal for value in states.values()):
+        raise ValueError("Cannot mark COPR build failed until every chroot is terminal")
+    if all(str(value).lower() == "succeeded" for value in states.values()):
+        raise ValueError("Cannot mark a fully successful COPR build as failed")
+    data.update(status="failed", chroot_states=states,
+                failed_at=datetime.now(timezone.utc).isoformat())
+    write_json(args.input, data)
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -82,6 +109,10 @@ def main() -> int:
     p = sub.add_parser("mark-submitted")
     p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
     p.add_argument("--build-id", required=True); p.add_argument("--input", type=Path, required=True)
+    p = sub.add_parser("mark-failed")
+    p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
+    p.add_argument("--build-id", required=True); p.add_argument("--states", required=True)
+    p.add_argument("--input", type=Path, required=True)
     p = sub.add_parser("read-submission")
     p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
     p.add_argument("--input", type=Path, required=True)
@@ -96,6 +127,8 @@ def main() -> int:
             create_claim(args)
         elif args.command == "mark-submitted":
             mark_submitted(args)
+        elif args.command == "mark-failed":
+            mark_failed(args)
         elif args.command == "read-submission":
             validate_identity(args.version, args.rpm_release)
             print(validate_submission(load_json(args.input), args.version, args.rpm_release))

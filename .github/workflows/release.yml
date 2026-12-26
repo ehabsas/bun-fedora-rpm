@@ -108,21 +108,31 @@ jobs:
 
           if [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" != "true" ]]; then
             SHOULD_BUILD=false
-            echo "Bun ${VERSION}-${RPM_RELEASE} already has a verified COPR success marker; skipping."
-          elif [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" == "true" ]]; then
-            RPM_RELEASE="$((RPM_RELEASE + 1))"
-            SHOULD_SUBMIT_COPR=true
-            echo "Forced rebuild after successful publication; using RPM release ${RPM_RELEASE}."
-          elif [[ "${RELEASE_EXISTS}" == "true" && "${SRPM_EXISTS}" == "true" ]]; then
-            # Reuse the already-published SRPM and retry only COPR publication.
-            SHOULD_BUILD=false
-            SHOULD_SUBMIT_COPR=true
-            echo "Found existing SRPM bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm without a matching COPR success marker; retrying COPR only."
-          else
-            # A new release, or an incomplete GitHub release with no reusable SRPM.
+            SHOULD_SUBMIT_COPR=false
+            echo "Bun ${VERSION}-${RPM_RELEASE} already has a verified COPR success marker; skipping the release."
+          elif [[ "${FORCE}" == "true" ]]; then
+            # A force run must always create a new SRPM identity. Never reuse an
+            # SRPM that COPR may already have rejected or accepted.
+            if [[ "${SRPM_EXISTS}" == "true" ]]; then
+              RPM_RELEASE="$((RPM_RELEASE + 1))"
+            fi
             SHOULD_BUILD=true
             SHOULD_SUBMIT_COPR=true
-            echo "A reusable SRPM was not found; building and publishing one before COPR submission."
+            echo "Forced fresh build selected; using new RPM release ${RPM_RELEASE}."
+          elif [[ "${RELEASE_EXISTS}" == "true" && "${SRPM_EXISTS}" == "true" ]]; then
+            echo "::error::SRPM bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm already exists without a verified COPR success marker."
+            echo "::error::Refusing to resubmit it. Inspect/reconcile COPR; use force to build a fresh SRPM with an incremented RPM release."
+            {
+              echo "## Release stopped: existing SRPM has no verified COPR success"
+              echo
+              echo "No COPR submission was made. The existing SRPM will not be reused."
+              echo "After reconciling COPR, use **force** to build a new SRPM with an incremented RPM release."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          else
+            SHOULD_BUILD=true
+            SHOULD_SUBMIT_COPR=true
+            echo "No existing SRPM found; building and publishing a new one before COPR submission."
           fi
           # Never publish until the source-built LGPL relinking bundle has passed
           # an independent JavaScriptCore object rebuild and relink test.
