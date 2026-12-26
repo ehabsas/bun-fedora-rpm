@@ -53,7 +53,7 @@ jobs:
           set -Eeuo pipefail
           VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
           [[ -n "${VERSION}" ]]
-          docker run --rm \
+          docker run --rm -i \
             --volume "${GITHUB_WORKSPACE}:/work" \
             --workdir /work \
             --env VERSION="${VERSION}" \
