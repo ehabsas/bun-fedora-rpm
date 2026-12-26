@@ -92,7 +92,7 @@ jobs:
             ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
             EXISTING_RELEASE="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\\.fc44\\.src\\.rpm$/\\1/p" <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
             if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
-            if grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
+            if [[ -n "${EXISTING_RELEASE}" ]] && grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
           fi
 
           if [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" != "true" ]]; then
