@@ -38,10 +38,19 @@ jobs:
       base_sha: ${{ steps.resolve.outputs.base_sha }}
       rpm_release: ${{ steps.resolve.outputs.rpm_release }}
     steps:
-      - name: Scheduled retry window
-        if: github.event_name == 'schedule'
+      - name: Gate scheduled retry window
+        id: schedule_gate
+        shell: bash
         run: |
-          echo "Hourly retries start at 04:00 Cairo and continue until COPR success is recorded."
+          set -Eeuo pipefail
+          HOUR="$(TZ=Africa/Cairo date +%H)"
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" && "${HOUR}" -lt 4 ]]; then
+            echo "Cairo time is before 04:00; waiting for the next hourly retry."
+            echo "run_allowed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "run_allowed=true" >> "${GITHUB_OUTPUT}"
+          echo "Cairo: $(TZ=Africa/Cairo date --iso-8601=seconds)"
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a
         with:
           ref: main
@@ -123,7 +132,7 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a
         with:
           ref: main
 
@@ -199,13 +208,14 @@ jobs:
       - name: Build one source SRPM from the pinned Bun source
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           cp generated/bun.spec bun.spec
           mkdir -p dist
           docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e RPM_RELEASE -e GITHUB_TOKEN fedora:44 bash scripts/build-srpm.sh "${VERSION}" "${RPM_RELEASE}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bun-srpm
           path: dist/bun-${{ needs.resolve.outputs.version }}-${{ needs.resolve.outputs.rpm_release }}.fc44.src.rpm
@@ -220,7 +230,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: bun-srpm
           path: release-assets
@@ -275,4 +285,9 @@ jobs:
     uses: ./.github/workflows/copr-publish.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
-    secrets: inherit
+      rpm_release: ${{ needs.resolve.outputs.rpm_release }}
+    secrets:
+      COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+      COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+      COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+      COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
