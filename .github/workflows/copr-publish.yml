@@ -64,8 +64,16 @@ jobs:
           VERSION="${VERSION#v}"
           TAG="bun-v${VERSION}"
           STATE_FILE="COPR-SUBMITTED-${RPM_RELEASE}.json"
+          SUCCESS_FILE="COPR-SUCCESS-${RPM_RELEASE}.json"
           mkdir -p copr-state
-          if gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state >/dev/null 2>&1; then
+          ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          if grep -Fxq "${SUCCESS_FILE}" <<< "${ASSET_NAMES}"; then
+            echo "already_successful=true" >> "${GITHUB_OUTPUT}"
+            echo "COPR publication is already verified for ${VERSION}-${RPM_RELEASE}; skipping duplicate submission."
+            exit 0
+          fi
+          if grep -Fxq "${STATE_FILE}" <<< "${ASSET_NAMES}"; then
+            gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
             BUILD_ID="$(jq -er --arg version "${VERSION}" --arg release "${RPM_RELEASE}" '
               select(.version == $version and .rpm_release == $release) | .copr_build_id
               | select(type == "string" and test("^[0-9]+$"))
@@ -90,6 +98,7 @@ jobs:
           echo "build_id=${BUILD_ID}" >> "${GITHUB_OUTPUT}"
 
       - name: Monitor all COPR chroots and diagnose failures
+        if: steps.submit.outputs.already_successful != 'true'
         env:
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
           VERSION: ${{ inputs.version }}
@@ -112,7 +121,7 @@ jobs:
             --publish-timeout 1200 2>&1 | tee copr-monitor.log
 
       - name: Release the submission claim after a terminal COPR failure
-        if: failure() && steps.submit.outputs.build_id != ''
+        if: failure() && steps.submit.outputs.build_id != '' && steps.submit.outputs.already_successful != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
@@ -154,6 +163,7 @@ jobs:
         continue-on-error: true
 
       - name: Record successful COPR publication
+        if: steps.submit.outputs.already_successful != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
