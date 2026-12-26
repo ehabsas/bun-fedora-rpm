@@ -140,7 +140,7 @@ def useful_subject(message: str) -> str | None:
     return subject[:240].replace("%", "%%")
 
 
-def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> str:
+def render_entry(version: str, release_date: dt.date, commits: list[dict], release_number: int = 1) -> str:
     groups = {"Features and improvements": [], "Bug fixes": [], "Performance": []}
     seen = set()
     for commit in commits:  # GitHub commits API returns newest first.
@@ -168,7 +168,7 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> st
             f"No confidently user-facing commits could be extracted for Bun {version}; "
             "refusing to create a generic or fabricated changelog entry"
         )
-    lines = [f"* {release_date.strftime('%a %b %d %Y')} {PACKAGER} - {version}-1"]
+    lines = [f"* {release_date.strftime('%a %b %d %Y')} {PACKAGER} - {version}-{release_number}"]
     for section, bullets in groups.items():
         if bullets:
             lines.append(f"- {section}:")
@@ -177,7 +177,7 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict]) -> st
     return "\n".join(lines)
 
 
-def update_spec(spec_text: str, version: str, entry: str) -> str:
+def update_spec(spec_text: str, version: str, entry: str, release_number: int = 1) -> str:
     if not VERSION_RE.fullmatch(version):
         raise ValueError(f"Invalid Bun version: {version}")
     if spec_text.count("%changelog") != 1:
@@ -198,7 +198,7 @@ def update_spec(spec_text: str, version: str, entry: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version", required=True)\n    parser.add_argument("--release", type=int, default=1)
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--token", default=None)
@@ -206,9 +206,9 @@ def main() -> int:
     try:
         tag, previous, release_date = release_history(args.version, args.token)
         commits, base = commits_between(previous, tag, args.token)
-        entry = render_entry(args.version, release_date, commits)
+        if args.release < 1:\n            raise ValueError("RPM release number must be a positive integer")\n        entry = render_entry(args.version, release_date, commits, args.release)
         original = args.spec.read_text(encoding="utf-8")
-        updated = update_spec(original, args.version, entry)
+        updated = update_spec(original, args.version, entry, args.release)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(updated, encoding="utf-8")
         print(
