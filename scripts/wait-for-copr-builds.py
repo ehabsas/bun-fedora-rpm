@@ -141,6 +141,7 @@ def main() -> int:
     last_state = {}
 
     transient_errors = {}
+    timed_out_message = None
     while True:
         all_terminal = True
         for build_id, chroot, _ in targets:
@@ -178,9 +179,10 @@ def main() -> int:
                 for _, chroot, _ in targets
                 if not is_terminal(last_status.get(chroot, ""))
             ]
-            raise RuntimeError(
+            timed_out_message = (
                 f"Timed out after {args.timeout}s waiting for COPR: {', '.join(pending)}"
             )
+            break
         time.sleep(args.interval)
 
     failures = []
@@ -232,7 +234,9 @@ def main() -> int:
                     section.append(f"Could not download {label}: {exc}")
             diagnostic_sections.append("\n".join(section))
             urls = ", ".join(url for _, url in log_urls if url) or "no log URL returned"
-            failures.append(f"{chroot}={last_status[chroot]} (logs: {urls})")
+            failures.append(f"{chroot}={status} (logs: {urls})")
+    if timed_out_message:
+        failures.append(timed_out_message)
     if failures:
         report = "## COPR build failure diagnosis\n\n" + "\n\n".join(diagnostic_sections) + "\n"
         summary_path = __import__("os").environ.get("GITHUB_STEP_SUMMARY")
