@@ -53,8 +53,10 @@ jobs:
           set -Eeuo pipefail
           VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
           [[ -n "${VERSION}" ]]
+          mkdir -p "${RUNNER_TEMP}/bun-srpm"
           docker run --rm \
             --volume "${GITHUB_WORKSPACE}:/work" \
+            --volume "${RUNNER_TEMP}/bun-srpm:/artifacts" \
             --workdir /work \
             --env VERSION="${VERSION}" \
             --env GITHUB_TOKEN="${GITHUB_TOKEN}" \
@@ -76,12 +78,13 @@ jobs:
           grep -q "bun-${VERSION}-source.tar.gz" /work/dist/srpm-files.txt
           grep -q 'BOOTSTRAP-SHA256SUMS' /work/dist/srpm-files.txt
           ! grep -Eq 'bun-linux-(x64|aarch64)\\.zip|bun-bootstrap' /work/dist/srpm-files.txt
+          install -m 0644 "${SRPM}" "/artifacts/bun-${VERSION}-1.fc44.src.rpm"
           FEDORA_SCRIPT
 
       - name: Upload validated SRPM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bun-srpm-ci-${{ github.sha }}
-          path: dist/bun-*-1.fc44.src.rpm
+          path: ${{ runner.temp }}/bun-srpm/*.src.rpm
           if-no-files-found: error
           retention-days: 7
