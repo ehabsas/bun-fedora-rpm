@@ -58,25 +58,25 @@ jobs:
             --workdir /work \
             --env VERSION="${VERSION}" \
             --env GITHUB_TOKEN="${GITHUB_TOKEN}" \
-            fedora:44 bash -lc '
-              set -Eeuo pipefail
-              dnf -y install rpm-build unzip
-              rpmspec --parse /work/bun.spec > /tmp/bun-parsed.spec
-              grep -Fq "LLVM_MAJOR=" /tmp/bun-parsed.spec
-              grep -Fq "clang-\${LLVM_MAJOR}" /tmp/bun-parsed.spec
-              grep -Fq "lib/clang/\${LLVM_MAJOR}" /tmp/bun-parsed.spec
-              rpmspec --parse --define "bun_release 2" /work/bun.spec > /tmp/bun-release-2.spec
-              grep -Eq '^Release:[[:space:]]+2\.fc44$' /tmp/bun-release-2.spec
-              bash /work/scripts/build-srpm.sh "${VERSION}"
-              SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
-              test -s "${SRPM}"
-              echo "Built SRPM metadata:"
-              rpm -qp --qf "%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\\n" "${SRPM}"
-              rpm -qpl "${SRPM}" | tee /work/dist/srpm-files.txt
-              grep -q "bun-${VERSION}-source.tar.gz" /work/dist/srpm-files.txt
-              grep -q "BOOTSTRAP-SHA256SUMS" /work/dist/srpm-files.txt
-              ! grep -Eq "bun-linux-(x64|aarch64)\\.zip|bun-bootstrap" /work/dist/srpm-files.txt
-            '
+            fedora:44 bash -s <<'FEDORA_SCRIPT'
+          set -Eeuo pipefail
+          dnf -y install rpm-build unzip
+          rpmspec --parse /work/bun.spec > /tmp/bun-parsed.spec
+          grep -Fq 'LLVM_MAJOR=' /tmp/bun-parsed.spec
+          grep -Fq 'clang-${LLVM_MAJOR}' /tmp/bun-parsed.spec
+          grep -Fq 'lib/clang/${LLVM_MAJOR}' /tmp/bun-parsed.spec
+          rpmspec --parse --define 'bun_release 2' /work/bun.spec > /tmp/bun-release-2.spec
+          grep -Eq '^Release:[[:space:]]+2\\.fc44$' /tmp/bun-release-2.spec
+          bash /work/scripts/build-srpm.sh "${VERSION}"
+          SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
+          test -s "${SRPM}"
+          echo 'Built SRPM metadata:'
+          rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\\n' "${SRPM}"
+          rpm -qpl "${SRPM}" | tee /work/dist/srpm-files.txt
+          grep -q "bun-${VERSION}-source.tar.gz" /work/dist/srpm-files.txt
+          grep -q 'BOOTSTRAP-SHA256SUMS' /work/dist/srpm-files.txt
+          ! grep -Eq 'bun-linux-(x64|aarch64)\\.zip|bun-bootstrap' /work/dist/srpm-files.txt
+          FEDORA_SCRIPT
 
       - name: Upload validated SRPM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
