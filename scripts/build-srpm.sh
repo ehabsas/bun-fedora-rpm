@@ -81,7 +81,7 @@ fi
 python3 /work/scripts/sanitize-rpm-changelog.py --spec "${SPEC_FILE}"
 
 ACTUAL_VERSION="$(rpm -q --specfile "${SPEC_FILE}" "${RPM_DEFINE[@]}" --qf '%{VERSION}\n' | head -n1)"
-RPM_RELEASE="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{RELEASE}\n' | head -n1)"
+RPM_RELEASE="$(rpm -q --specfile "${SPEC_FILE}" "${RPM_DEFINE[@]}" --qf '%{RELEASE}\n' | head -n1)"
 RPM_RELEASE_ACTUAL="${RPM_RELEASE%.fc44}"
 CHANGELOG_NVR="$(awk '/^\* / { print $NF; exit }' "${SPEC_FILE}")"
 [[ "${ACTUAL_VERSION}" == "${VERSION}" ]]
