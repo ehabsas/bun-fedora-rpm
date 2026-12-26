@@ -10,7 +10,8 @@
 
 Name:           bun
 Version:        1.5.0
-Release:        1%{?dist}
+%global bun_release 1
+Release:        %{bun_release}%{?dist}
 Summary:        Fast JavaScript runtime, package manager, bundler and test runner
 License:        MIT AND LGPL-2.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND IJG AND ISC AND LGPL-2.1-only AND Zlib AND Unicode-3.0 AND OpenSSL AND Apache-2.0 WITH LLVM-exception
 URL:            https://bun.sh/
@@ -275,6 +276,7 @@ build/release-local/bun -e 'if (1 + 1 !== 2) process.exit(1)'
 test -s "%{_builddir}/bun-relinking-bundle.tar.zst"
 
 %files
+%dir %{_licensedir}/%{name}
 %{_bindir}/bun
 %license %{_licensedir}/%{name}/LICENSE.md
 
