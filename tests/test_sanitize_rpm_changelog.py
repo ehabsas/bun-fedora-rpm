@@ -34,7 +34,7 @@ class ChangelogSanitizerTests(unittest.TestCase):
         self.assertIn("100% safe in description", result)
         self.assertIn("handle %%(touch PWNED)", result)
         self.assertIn("literal 100%% complete", result)
-        self.assertIn("already escaped %%{version}", result)
+        self.assertIn("already escaped %%{version}", result)\n        self.assertIn("odd percent run %%%% stays literal", result)
 
     def test_sanitizing_is_idempotent(self):
         source = (
