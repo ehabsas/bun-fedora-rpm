@@ -138,6 +138,7 @@ def main() -> int:
     ]
     deadline = time.monotonic() + args.timeout
     last_status = {}
+    last_state = {}
 
     transient_errors = {}
     while True:
@@ -145,6 +146,7 @@ def main() -> int:
         for build_id, chroot, _ in targets:
             try:
                 state = get_chroot(build_id, chroot)
+                last_state[chroot] = state
                 status = chroot_status(state)
                 if not status:
                     raise RuntimeError(
@@ -185,7 +187,7 @@ def main() -> int:
     diagnostic_sections = []
     for build_id, chroot, _ in targets:
         if last_status[chroot] != "succeeded":
-            state = get_chroot(build_id, chroot)
+            state = last_state.get(chroot, {})
             result_url = state.get("result_url")
             live_log_url = (
                 urllib.parse.urljoin(result_url.rstrip("/") + "/", "builder-live.log.gz")
