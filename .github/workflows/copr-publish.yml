@@ -73,6 +73,7 @@ jobs:
         env:
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
           VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
         run: |
           set -Eeuo pipefail
