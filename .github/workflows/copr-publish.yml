@@ -57,12 +57,12 @@ jobs:
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
           GH_TOKEN: ${{ github.token }}
-          TAG: bun-v${{ inputs.version }}
           VERSION: ${{ inputs.version }}
           RPM_RELEASE: ${{ inputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
+          TAG="bun-v${VERSION}"
           STATE_FILE="COPR-SUBMITTED-${RPM_RELEASE}.json"
           mkdir -p copr-state
           if gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state >/dev/null 2>&1; then
@@ -115,23 +115,22 @@ jobs:
         if: failure() && steps.submit.outputs.build_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: bun-v${{ inputs.version }}
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
           VERSION: ${{ inputs.version }}
           RPM_RELEASE: ${{ inputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
-          COPR_OWNER="${COPR_PROJECT%%/*}"
-          COPR_NAME="${COPR_PROJECT#*/}"
-          python3 - "${BUILD_ID}" "${VERSION}" "${RPM_RELEASE}" "${COPR_OWNER}" "${COPR_NAME}" <<'PY'
-          import json, sys, urllib.request
-          build_id, version, release, owner, project = sys.argv[1:]
+          TAG="bun-v${VERSION}"
+          if python3 - "${BUILD_ID}" <<'PY'
+          import json, sys, urllib.request, urllib.parse
+          build_id = sys.argv[1]
           targets = ("fedora-44-x86_64", "fedora-45-x86_64", "fedora-44-aarch64", "fedora-45-aarch64")
           terminal = {"succeeded", "failed", "canceled", "cancelled", "skipped"}
           states = {}
           for chroot in targets:
-              url = "https://copr.fedorainfracloud.org/api_3/build-chroot?" + __import__("urllib.parse").parse.urlencode({"build_id": build_id, "chrootname": chroot})
+              query = urllib.parse.urlencode({"build_id": build_id, "chrootname": chroot})
+              url = "https://copr.fedorainfracloud.org/api_3/build-chroot?" + query
               with urllib.request.urlopen(url, timeout=30) as response:
                   payload = json.load(response)
               item = payload.get("build_chroot", payload)
@@ -142,7 +141,11 @@ jobs:
               raise SystemExit(10)
           print("COPR may still be running or the failure was transient; keep the submission claim.")
           PY
-          status=$?
+          then
+            status=0
+          else
+            status=$?
+          fi
           if [[ "${status}" -eq 10 ]]; then
             gh release delete-asset "${TAG}" "COPR-SUBMITTED-${RPM_RELEASE}.json" --yes --repo "${GITHUB_REPOSITORY}"
           elif [[ "${status}" -ne 0 ]]; then
