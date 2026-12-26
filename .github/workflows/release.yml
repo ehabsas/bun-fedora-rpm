@@ -90,7 +90,7 @@ jobs:
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_EXISTS=true
             ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
-            if grep -Fxq "COPR-SUCCESS.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
+            if grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
             EXISTING_RELEASE="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\\.fc44\\.src\\.rpm$/\\1/p" <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
             if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
           fi
@@ -265,9 +265,6 @@ jobs:
             gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
           else
             gh release create "${TAG}" release-assets/* --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
-          fi
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' | grep -Fxq "COPR-SUCCESS.json"; then
-            gh release delete-asset "${TAG}" COPR-SUCCESS.json --yes --repo "${GITHUB_REPOSITORY}"
           fi
       - name: Commit generated SPEC to main
         env:
