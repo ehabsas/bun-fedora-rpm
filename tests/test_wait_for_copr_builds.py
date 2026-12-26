@@ -37,6 +37,11 @@ class CoprStateTests(unittest.TestCase):
     def test_status_field_remains_supported_as_fallback(self):
         self.assertEqual(monitor.chroot_status({"status": "SUCCEEDED"}), "succeeded")
 
+    def test_query_retry_limit_is_enforced_per_chroot(self):
+        self.assertFalse(monitor.query_retry_exhausted(7, 8))
+        self.assertTrue(monitor.query_retry_exhausted(8, 8))
+        self.assertTrue(monitor.query_retry_exhausted(9, 8))
+
     def test_missing_state_is_empty_and_not_misreported_as_success(self):
         self.assertEqual(monitor.chroot_status({"name": "fedora-44-x86_64"}), "")
 
