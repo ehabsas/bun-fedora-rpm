@@ -28,19 +28,22 @@ class ChangelogSanitizerTests(unittest.TestCase):
             "- fix: handle %(touch PWNED) in parser\n"
             "- literal 100% complete\n"
             "- already escaped %%{version}\n"
+            "- odd percent run %%% stays literal\n"
         )
         result = sanitizer.sanitize_spec_text(source)
         self.assertIn("Release: 1%{?dist}", result)
         self.assertIn("100% safe in description", result)
         self.assertIn("handle %%(touch PWNED)", result)
         self.assertIn("literal 100%% complete", result)
-        self.assertIn("already escaped %%{version}", result)\n        self.assertIn("odd percent run %%%% stays literal", result)
+        self.assertIn("already escaped %%{version}", result)
+        self.assertIn("odd percent run %%%% stays literal", result)
 
     def test_sanitizing_is_idempotent(self):
         source = (
             "Name: bun\n%changelog\n"
             "* Fri Dec 18 2026 Packager - 1.5.0-1\n"
             "- literal 100% complete\n"
+            "- odd percent run %%%\n"
         )
         once = sanitizer.sanitize_spec_text(source)
         self.assertEqual(sanitizer.sanitize_spec_text(once), once)
