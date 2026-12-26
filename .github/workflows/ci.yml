@@ -62,6 +62,25 @@ jobs:
               set -Eeuo pipefail
               dnf -y install rpm-build unzip
               rpmspec --parse /work/bun.spec >/dev/null
+              rpmspec --parse --define "bun_release 2" /work/bun.spec | grep -Eq '^Release:[[:space:]]+2\\.fc44              bash /work/scripts/build-srpm.sh "${VERSION}"
+              SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
+              test -s "${SRPM}"
+              echo "Built SRPM metadata:"
+              rpm -qp --qf "%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\\n" "${SRPM}"
+              rpm -qpl "${SRPM}" | tee /work/dist/srpm-files.txt
+              grep -q "bun-${VERSION}-source.tar.gz" /work/dist/srpm-files.txt
+              grep -q "BOOTSTRAP-SHA256SUMS" /work/dist/srpm-files.txt
+              ! grep -Eq "bun-linux-(x64|aarch64)\\.zip|bun-bootstrap" /work/dist/srpm-files.txt
+            '
+
+      - name: Upload validated SRPM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bun-srpm-ci-${{ github.sha }}
+          path: dist/bun-*-1.fc44.src.rpm
+          if-no-files-found: error
+          retention-days: 7
+
               bash /work/scripts/build-srpm.sh "${VERSION}"
               SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
               test -s "${SRPM}"
