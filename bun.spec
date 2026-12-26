@@ -97,12 +97,18 @@ printf 'Using upstream Bun Git revision: %s\n' "${GIT_SHA}"
 # The source checkout is bind-mounted from the GitHub runner; allow Git to inspect it.
 git config --global --add safe.directory '*'
 
-# Bun v1.5.0 pins nightly-2026-11-14 in rust-toolchain.toml.
+# Read the Rust toolchain from this exact upstream source release.
+RUST_TOOLCHAIN_CHANNEL="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' rust-toolchain.toml)"
+if [[ ! "${RUST_TOOLCHAIN_CHANNEL}" =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    echo "Could not resolve a dated Rust nightly from upstream rust-toolchain.toml." >&2
+    cat rust-toolchain.toml >&2
+    exit 1
+fi
 if ! command -v rustup >/dev/null 2>&1; then
     rustup-init -y --no-modify-path --default-toolchain none
 fi
 export PATH="${HOME}/.cargo/bin:${PATH}"
-export RUSTUP_TOOLCHAIN=nightly-2026-11-14
+export RUSTUP_TOOLCHAIN="${RUST_TOOLCHAIN_CHANNEL}"
 rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal --component rust-src
 cargo --version
 rustc --version
@@ -133,36 +139,70 @@ export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
 # importing Fedora 45 binaries that require GLIBC_2.44 (Fedora 44 has 2.43).
 LLVM_ROOT=/usr
 if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
-    LLVM_VERSION="23.1.1"
     LLVM_BUILD_ARCH=""
-    LLVM_SHA256=""
     ICU_DEB_ARCH=""
     ICU_LIB_ARCH=""
-    ICU_SHA256=""
     ICU_MIRROR=""
+    LLVM_VERSION=""
+    LLVM_SHA256=""
+    ICU_NAME=""
+    ICU_VERSION=""
+    ICU_DIRECTORY=""
+    ICU_SHA256=""
 
     case "%{_arch}" in
         x86_64)
             LLVM_BUILD_ARCH="X64"
-            LLVM_SHA256="832aeb58d105de1cabc7b982dd2c65de0610f7377df48ae8fc2dd8e97420a15c"
             ICU_DEB_ARCH="amd64"
             ICU_LIB_ARCH="x86_64-linux-gnu"
-            ICU_SHA256="58a154f6307289813da2276f900498ef536ae7c0522d2cf31a3c3c5cf62dfd9a"
-            ICU_MIRROR="https://archive.ubuntu.com/ubuntu"
+            ICU_MIRROR="https://snapshot.ubuntu.com/ubuntu/20251201T000000Z"
+            ICU_FALLBACK_MIRROR="https://archive.ubuntu.com/ubuntu"
             ;;
         aarch64)
             LLVM_BUILD_ARCH="ARM64"
-            LLVM_SHA256="3fbaaa6a1f147557a4095b9911f8dc2d4c745a11863982f76ee20e248c190a80"
             ICU_DEB_ARCH="arm64"
             ICU_LIB_ARCH="aarch64-linux-gnu"
-            ICU_SHA256="ac68372cf4a976e6a206858fd9b28c68e49d37d650b9b8653270038a6e7bc174"
-            ICU_MIRROR="https://ports.ubuntu.com/ubuntu-ports"
+            ICU_MIRROR="https://snapshot.ubuntu.com/ubuntu-ports/20251201T000000Z"
+            ICU_FALLBACK_MIRROR="https://ports.ubuntu.com/ubuntu-ports"
             ;;
         *)
             echo "Unsupported Fedora 44 architecture: %{_arch}" >&2
             exit 1
             ;;
     esac
+
+    mapfile -t UPSTREAM_TOOLCHAIN_PINS < <(python3 - <<'PY'
+import pathlib
+import re
+import sys
+
+source = pathlib.Path("scripts/build/ci-images/spec.ts").read_text(encoding="utf-8")
+llvm = re.search(
+    r'\\bllvm:\\s*\\{\\s*version:\\s*"([^"]+)"[\\s\\S]*?sha256:\\s*\\{\\s*x64:\\s*"([0-9a-f]{64})",\\s*aarch64:\\s*"([0-9a-f]{64})"',
+    source,
+)
+icu = re.search(
+    r'\\bicu:\\s*\\{\\s*directory:\\s*"([^"]+)",\\s*name:\\s*"([^"]+)",\\s*version:\\s*"([^"]+)"[\\s\\S]*?sha256:\\s*\\{\\s*x64:\\s*"([0-9a-f]{64})",\\s*aarch64:\\s*"([0-9a-f]{64})"',
+    source,
+)
+if not llvm or not icu:
+    sys.exit("Could not parse LLVM/ICU pins from upstream scripts/build/ci-images/spec.ts")
+arch_index = 0 if "%{_arch}" == "x86_64" else 1
+for value in (llvm.group(1), llvm.group(2 + arch_index),
+              icu.group(1), icu.group(2), icu.group(3), icu.group(4 + arch_index)):
+    print(value)
+PY
+)
+    if [[ "${#UPSTREAM_TOOLCHAIN_PINS[@]}" -ne 6 ]]; then
+        echo "Expected six upstream LLVM/ICU pin values." >&2
+        exit 1
+    fi
+    LLVM_VERSION="${UPSTREAM_TOOLCHAIN_PINS[0]}"
+    LLVM_SHA256="${UPSTREAM_TOOLCHAIN_PINS[1]}"
+    ICU_DIRECTORY="${UPSTREAM_TOOLCHAIN_PINS[2]}"
+    ICU_NAME="${UPSTREAM_TOOLCHAIN_PINS[3]}"
+    ICU_VERSION="${UPSTREAM_TOOLCHAIN_PINS[4]}"
+    ICU_SHA256="${UPSTREAM_TOOLCHAIN_PINS[5]}"
 
     LLVM_ARCHIVE_ROOT="LLVM-${LLVM_VERSION}-Linux-${LLVM_BUILD_ARCH}"
     LLVM_ARCHIVE="%{_builddir}/${LLVM_ARCHIVE_ROOT}.tar.xz"
@@ -197,9 +237,13 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     # Upstream documents that its LLVM 23.1.1 lld/llvm-mt binaries use ICU 70.
     # Keep that compatibility library private to the build; never replace
     # Fedora 44's system ICU libraries.
-    ICU_DEB="%{_builddir}/libicu70_70.1-2_${ICU_DEB_ARCH}.deb"
-    ICU_URL="${ICU_MIRROR}/pool/main/i/icu/libicu70_70.1-2_${ICU_DEB_ARCH}.deb"
-    curl --fail --show-error --location --retry 3 "${ICU_URL}" --output "${ICU_DEB}"
+    ICU_DEB="%{_builddir}/${ICU_NAME}_${ICU_VERSION}_${ICU_DEB_ARCH}.deb"
+    ICU_URL="${ICU_MIRROR}/pool/main/${ICU_DIRECTORY}/${ICU_NAME}_${ICU_VERSION}_${ICU_DEB_ARCH}.deb"
+    if ! curl --fail --show-error --location --retry 3 "${ICU_URL}" --output "${ICU_DEB}"; then
+        echo "Pinned Ubuntu snapshot unavailable; trying the official live mirror."
+        ICU_URL="${ICU_FALLBACK_MIRROR}/pool/main/${ICU_DIRECTORY}/${ICU_NAME}_${ICU_VERSION}_${ICU_DEB_ARCH}.deb"
+        curl --fail --show-error --location --retry 3 "${ICU_URL}" --output "${ICU_DEB}"
+    fi
     printf '%s  %s\n' "${ICU_SHA256}" "${ICU_DEB}" | sha256sum --check -
     ICU_ROOT="%{_builddir}/llvm-icu70"
     mkdir -p "${ICU_ROOT}"
@@ -227,8 +271,9 @@ if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
             ;;
     esac
     ICU_LIB_DIR="${ICU_ROOT}/usr/lib/${ICU_LIB_ARCH}"
-    test -e "${ICU_LIB_DIR}/libicuuc.so.70"
-    test -e "${ICU_LIB_DIR}/libicui18n.so.70"
+    ICU_MAJOR="${ICU_NAME#libicu}"
+    test -e "${ICU_LIB_DIR}/libicuuc.so.${ICU_MAJOR}"
+    test -e "${ICU_LIB_DIR}/libicui18n.so.${ICU_MAJOR}"
 
     export LD_LIBRARY_PATH="${ICU_LIB_DIR}:${LD_LIBRARY_PATH:-}"
     export PATH="${LLVM_ROOT}/bin:${PATH}"
