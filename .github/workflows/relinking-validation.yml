@@ -36,7 +36,7 @@ jobs:
     name: Validate packaging and prepare one source RPM
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
       - name: Set up Go for actionlint
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -109,7 +109,7 @@ jobs:
             arch: aarch64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: bun-srpm-${{ inputs.version || '1.5.0' }}
