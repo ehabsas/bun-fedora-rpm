@@ -68,7 +68,7 @@ jobs:
           rpmspec --parse --define 'bun_release 2' /work/bun.spec > /tmp/bun-release-2.spec
           grep -Eq '^Release:[[:space:]]+2\\.fc44$' /tmp/bun-release-2.spec
           bash /work/scripts/build-srpm.sh "${VERSION}"
-          SRPM="/work/dist/bun-${VERSION}-1.src.rpm"
+          SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
           test -s "${SRPM}"
           echo 'Built SRPM metadata:'
           rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\\n' "${SRPM}"
@@ -82,6 +82,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bun-srpm-ci-${{ github.sha }}
-          path: dist/bun-*-1.src.rpm
+          path: dist/bun-*-1.fc44.src.rpm
           if-no-files-found: error
           retention-days: 7
