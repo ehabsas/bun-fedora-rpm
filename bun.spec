@@ -10,7 +10,7 @@
 
 Name:           bun
 Version:        1.5.0
-%global bun_release 1
+%{!?bun_release:%global bun_release 1}
 Release:        %{bun_release}%{?dist}
 Summary:        Fast JavaScript runtime, package manager, bundler and test runner
 License:        MIT AND LGPL-2.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND IJG AND ISC AND LGPL-2.1-only AND Zlib AND Unicode-3.0 AND OpenSSL AND Apache-2.0 WITH LLVM-exception
