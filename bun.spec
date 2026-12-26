@@ -138,6 +138,12 @@ export PATH="$(dirname -- "${BOOTSTRAP_BIN}"):${PATH}"
 # ships LLVM 22, so use the same upstream-pinned toolchain there. This avoids
 # importing Fedora 45 binaries that require GLIBC_2.44 (Fedora 44 has 2.43).
 LLVM_ROOT=/usr
+UPSTREAM_LLVM_VERSION="$(grep -A2 -E '^[[:space:]]*llvm: \\{' scripts/build/ci-images/spec.ts | sed -nE 's/^[[:space:]]*version: "([^"]+)".*/\\1/p')"
+UPSTREAM_LLVM_MM="$(cut -d. -f1,2 <<< "${UPSTREAM_LLVM_VERSION}")"
+if [[ ! "${UPSTREAM_LLVM_VERSION}" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+    echo "Invalid upstream LLVM version pin: ${UPSTREAM_LLVM_VERSION}" >&2
+    exit 1
+fi
 if [[ "$(rpm -E '%{?fedora}')" == "44" ]]; then
     LLVM_BUILD_ARCH=""
     ICU_DEB_ARCH=""
@@ -214,7 +220,7 @@ PY
     LLVM_ROOT="%{_builddir}/llvm-${LLVM_VERSION}"
     mkdir -p "${LLVM_ROOT}"
     LLVM_TOOLS=(
-        clang-23 clang clang++ clang-cl clang-cpp clang-format clang-tidy
+        "clang-${UPSTREAM_LLVM_VERSION%%.*}" clang clang++ clang-cl clang-cpp clang-format clang-tidy
         lld ld.lld ld64.lld lld-link wasm-ld
         llvm-ar llvm-ranlib llvm-lib llvm-dlltool
         llvm-objcopy llvm-strip llvm-install-name-tool llvm-bitcode-strip
@@ -227,12 +233,12 @@ PY
     for llvm_tool in "${LLVM_TOOLS[@]}"; do
         LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/bin/${llvm_tool}")
     done
-    LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/lib/clang/23")
+    LLVM_MEMBERS+=("${LLVM_ARCHIVE_ROOT}/lib/clang/${UPSTREAM_LLVM_VERSION%%.*}")
     tar --extract --xz --file "${LLVM_ARCHIVE}" \
         --directory "${LLVM_ROOT}" --strip-components=1 "${LLVM_MEMBERS[@]}"
     test -x "${LLVM_ROOT}/bin/clang"
-    test -x "${LLVM_ROOT}/bin/clang-23"
-    test -d "${LLVM_ROOT}/lib/clang/23"
+    test -x "${LLVM_ROOT}/bin/clang-${UPSTREAM_LLVM_VERSION%%.*}"
+    test -d "${LLVM_ROOT}/lib/clang/${UPSTREAM_LLVM_VERSION%%.*}"
 
     # Upstream documents that its LLVM 23.1.1 lld/llvm-mt binaries use ICU 70.
     # Keep that compatibility library private to the build; never replace
@@ -279,15 +285,15 @@ PY
     export PATH="${LLVM_ROOT}/bin:${PATH}"
 fi
 export BUN_TOOLCHAIN_LLVM="${LLVM_ROOT}"
-CLANG_LLVM_MAJOR="$(clang --version | sed -n '1s/.*version \([0-9][0-9]*\).*/\1/p')"
-RUST_LLVM_MAJOR="$(rustc --version --verbose | sed -n 's/^LLVM version: \([0-9][0-9]*\).*/\1/p')"
-if [[ "${CLANG_LLVM_MAJOR}" != "23" || "${RUST_LLVM_MAJOR}" != "23" ]]; then
-    printf 'Bun requires matching LLVM 23 toolchains; clang=%s rustc=%s\n' \
-        "${CLANG_LLVM_MAJOR:-unknown}" "${RUST_LLVM_MAJOR:-unknown}" >&2
+CLANG_LLVM_MM="$(clang --version | sed -n '1s/.*version \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
+RUST_LLVM_MM="$(rustc --version --verbose | sed -n 's/^LLVM version: \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
+if [[ "${CLANG_LLVM_MM}" != "${UPSTREAM_LLVM_MM}" || "${RUST_LLVM_MM}" != "${UPSTREAM_LLVM_MM}" ]]; then
+    printf 'Bun upstream pins LLVM %s; clang=%s rustc=%s\\n' \\
+        "${UPSTREAM_LLVM_MM}" "${CLANG_LLVM_MM:-unknown}" "${RUST_LLVM_MM:-unknown}" >&2
     exit 1
 fi
-printf 'Verified matching toolchain majors: clang LLVM %s, rustc LLVM %s\n' \
-    "${CLANG_LLVM_MAJOR}" "${RUST_LLVM_MAJOR}"
+printf 'Verified upstream LLVM pin %s: clang=%s rustc=%s\\n' \\
+    "${UPSTREAM_LLVM_MM}" "${CLANG_LLVM_MM}" "${RUST_LLVM_MM}"
 
 git clone --filter=blob:none --no-checkout https://github.com/oven-sh/WebKit.git vendor/WebKit
 bun run sync-webkit-source
