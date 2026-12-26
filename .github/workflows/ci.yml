@@ -53,9 +53,7 @@ jobs:
           set -Eeuo pipefail
           VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
           [[ -n "${VERSION}" ]]
-          CONTAINER_NAME="bun-srpm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          trap 'docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true' EXIT
-          docker run --name "${CONTAINER_NAME}" \
+          docker run --rm \
             --volume "${GITHUB_WORKSPACE}:/work" \
             --workdir /work \
             --env VERSION="${VERSION}" \
@@ -78,12 +76,11 @@ jobs:
           grep -q "bun-${VERSION}-source.tar.gz" /work/dist/srpm-files.txt
           grep -q 'BOOTSTRAP-SHA256SUMS' /work/dist/srpm-files.txt
           ! grep -Eq 'bun-linux-(x64|aarch64)\\.zip|bun-bootstrap' /work/dist/srpm-files.txt
+          mkdir -p /work/ci-artifacts
+          install -m 0644 "${SRPM}" "/work/ci-artifacts/bun-${VERSION}-1.fc44.src.rpm"
+          test -s "/work/ci-artifacts/bun-${VERSION}-1.fc44.src.rpm"
+          ls -lh /work/ci-artifacts/
           FEDORA_SCRIPT
-          mkdir -p ci-artifacts
-          docker cp "${CONTAINER_NAME}:/work/dist/bun-${VERSION}-1.fc44.src.rpm" \
-            "ci-artifacts/bun-${VERSION}-1.fc44.src.rpm"
-          test -s "ci-artifacts/bun-${VERSION}-1.fc44.src.rpm"
-          ls -lh ci-artifacts/
 
       - name: Upload validated SRPM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
