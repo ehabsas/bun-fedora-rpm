@@ -276,7 +276,7 @@ def main() -> int:
                         )
                     print(f"Published RPM verified: {chroot} {package_name} -> {rpm_url}", flush=True)
                 verified.add(chroot)
-            except (RuntimeError, urllib.error.URLError, TimeoutError, ET.ParseError, OSError) as exc:
+            except (RuntimeError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, ET.ParseError, OSError) as exc:
                 last_errors[chroot] = str(exc)
                 print(f"Waiting for COPR publication on {chroot}: {exc}", flush=True)
 
