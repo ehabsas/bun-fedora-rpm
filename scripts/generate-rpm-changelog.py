@@ -189,7 +189,7 @@ def update_spec(spec_text: str, version: str, entry: str, release_number: int = 
         raise ValueError("Could not find exactly one Version field in bun.spec")
     changelog_at = spec_text.index("%changelog") + len("%changelog")
     old = spec_text[changelog_at:].lstrip("\n")
-    if re.search(rf"(?m)^\* .* - {re.escape(version)}-1$", old):
+    if re.search(rf"(?m)^\\* .* - {re.escape(version)}-{release_number}$", old):
         return spec_text
     old = re.sub(r"(?m)^\s*# Generated at build time.*\n?", "", old)
     new_tail = "\n" + entry + ("\n\n" + old.rstrip() if old.strip() else "") + "\n"
