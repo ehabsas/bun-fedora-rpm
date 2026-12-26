@@ -25,6 +25,17 @@ class ChangelogTests(unittest.TestCase):
             "Bun.serve: fix duplicate content headers",
         )
 
+    def test_commit_subject_escapes_rpm_macro_injection(self):
+        subject = changelog.useful_subject(
+            "fix: handle %(touch PWNED) in parser"
+        )
+        self.assertEqual(subject, "fix: handle %%(touch PWNED) in parser")
+
+    def test_commit_subject_is_truncated_before_percent_escaping(self):
+        subject = changelog.useful_subject("fix: " + ("x" * 230) + "%(touch PWNED)")
+        self.assertEqual(len(subject), 231)
+        self.assertTrue(subject.endswith("%"))
+
     def test_render_uses_github_commit_messages_and_groups(self):
         commits = [
             {"sha": "abcdef012345", "commit": {"message": "Bun.serve: fix duplicate headers (#2)"}},
