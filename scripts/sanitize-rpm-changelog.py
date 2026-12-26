@@ -23,7 +23,7 @@ def sanitize_spec_text(spec_text: str) -> str:
     changelog = spec_text[marker.end() :]
     # Preserve already escaped %% sequences, while escaping every untrusted
     # percent that RPM would otherwise interpret as a macro or expression.
-    changelog = re.sub(r"(?<!%)%(?!%)", "%%", changelog)
+    changelog = re.sub(\n        r"%+",\n        lambda match: match.group(0) if len(match.group(0)) % 2 == 0 else match.group(0) + "%",\n        changelog,\n    )
     return before + changelog
 
 
