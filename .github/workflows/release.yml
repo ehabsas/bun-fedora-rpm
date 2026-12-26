@@ -154,6 +154,7 @@ jobs:
             --output bun.spec.generated \
             --token "${GITHUB_TOKEN}"
           mv bun.spec.generated bun.spec
+          python3 scripts/sanitize-rpm-changelog.py --spec bun.spec
 
           python3 - "${VERSION}" "${RPM_RELEASE}" <<'PY'
           from pathlib import Path
