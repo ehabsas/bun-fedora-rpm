@@ -186,7 +186,8 @@ def main() -> int:
     failures = []
     diagnostic_sections = []
     for build_id, chroot, _ in targets:
-        if last_status[chroot] != "succeeded":
+        if last_status.get(chroot) != "succeeded":
+            status = last_status.get(chroot, "unknown")
             state = last_state.get(chroot, {})
             result_url = state.get("result_url")
             live_log_url = (
@@ -198,7 +199,7 @@ def main() -> int:
                 ("Backend log", state.get("url_backend_log")),
                 ("Builder live log", live_log_url),
             ]
-            section = [f"### {chroot}: {last_status[chroot]}"]
+            section = [f"### {chroot}: {status}"]
             section.append(f"COPR build: https://copr.fedorainfracloud.org/coprs/build/{build_id}")
             if result_url:
                 section.append(f"Result directory: {result_url}")
