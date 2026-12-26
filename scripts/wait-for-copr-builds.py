@@ -20,7 +20,7 @@ REPO = "https://download.copr.fedorainfracloud.org/results"
 TERMINAL = {"succeeded", "failed", "canceled", "cancelled", "skipped"}
 
 
-def request_bytes(url: str, *, method: str = "GET"):
+def request_bytes(url: str, *, method: str = "GET", timeout: int = 20):
     request = urllib.request.Request(
         url,
         method=method,
@@ -31,7 +31,7 @@ def request_bytes(url: str, *, method: str = "GET"):
             "User-Agent": "bun-fedora-rpm-ci",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.status, response.read() if method == "GET" else b""
 
 
@@ -54,6 +54,10 @@ def chroot_status(state: dict) -> str:
 
 def is_terminal(status: str) -> bool:
     return status in TERMINAL
+
+
+def query_retry_exhausted(consecutive_errors: int, maximum: int) -> bool:
+    return consecutive_errors >= maximum
 
 
 def get_packages(build_id: int, chroot: str):
@@ -127,6 +131,8 @@ def main() -> int:
     parser.add_argument("--copr-project", required=True)
     parser.add_argument("--timeout", type=int, default=14400)
     parser.add_argument("--interval", type=int, default=30)
+    parser.add_argument("--max-query-errors", type=int, default=8,
+                        help="Fail after this many consecutive status-query errors per chroot")
     parser.add_argument("--publish-timeout", type=int, default=1200)
     args = parser.parse_args()
 
@@ -141,6 +147,7 @@ def main() -> int:
     last_state = {}
 
     transient_errors = {}
+    consecutive_errors = {}
     timed_out_message = None
     while True:
         all_terminal = True
@@ -155,6 +162,7 @@ def main() -> int:
                         f"{json.dumps(state, sort_keys=True)}"
                     )
                 transient_errors.pop(chroot, None)
+                consecutive_errors[chroot] = 0
                 if last_status.get(chroot) != status:
                     print(f"COPR build {build_id} / {chroot}: {status}", flush=True)
                     last_status[chroot] = status
@@ -163,6 +171,7 @@ def main() -> int:
             except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, RuntimeError) as exc:
                 all_terminal = False
                 message = str(exc)
+                consecutive_errors[chroot] = consecutive_errors.get(chroot, 0) + 1
                 if transient_errors.get(chroot) != message:
                     print(
                         f"Temporary COPR status-query failure for {chroot}; will retry: {message}",
@@ -170,7 +179,29 @@ def main() -> int:
                         flush=True,
                     )
                     transient_errors[chroot] = message
+                if query_retry_exhausted(consecutive_errors[chroot], args.max_query_errors):
+                    timed_out_message = (
+                        f"Aborting COPR monitoring: {chroot} had "
+                        f"{consecutive_errors[chroot]} consecutive status-query errors; "
+                        f"last error: {message}"
+                    )
+                    break
 
+        snapshot = ", ".join(
+            f"{chroot}={last_status.get(chroot, 'unknown')}"
+            if chroot not in transient_errors else
+            f"{chroot}=API-error({consecutive_errors.get(chroot, 0)}/{args.max_query_errors})"
+            for _, chroot, _ in targets
+        )
+        elapsed = int(time.monotonic() - (deadline - args.timeout))
+        print(
+            f"[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
+            f"COPR monitor heartbeat ({elapsed}s elapsed): {snapshot}",
+            flush=True,
+        )
+
+        if timed_out_message:
+            break
         if all_terminal:
             break
         if time.monotonic() >= deadline:
@@ -287,6 +318,12 @@ def main() -> int:
 
         if len(verified) == len(targets):
             break
+        print(
+            f"[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
+            f"Repository publication verification: {len(verified)}/{len(targets)} chroots verified; "
+            f"pending={', '.join(ch for _, ch, _ in targets if ch not in verified)}",
+            flush=True,
+        )
         if time.monotonic() >= publish_deadline:
             pending = "; ".join(
                 f"{chroot}: {last_errors.get(chroot, 'not verified')}"

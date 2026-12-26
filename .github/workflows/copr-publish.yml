@@ -18,10 +18,21 @@ permissions:
 jobs:
   submit:
     runs-on: ubuntu-24.04
+    concurrency:
+      # Canonical version validation prevents equivalent inputs bypassing this lock.
+      group: bun-copr-${{ inputs.version }}-${{ inputs.rpm_release }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: main
+      - name: Validate canonical release identity
+        env:
+          VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/copr-submission-state.py validate-input --version "${VERSION}" --rpm-release "${RPM_RELEASE}"
       - name: Enforce LGPL relinking compliance gate
         run: scripts/check-relinking-status.sh
       - name: Download the one SRPM
@@ -30,7 +41,6 @@ jobs:
           VERSION: ${{ inputs.version }}
           RPM_RELEASE: ${{ inputs.rpm_release }}
         run: |
-          VERSION="${VERSION#v}"
           mkdir srpms
           gh release download "bun-v${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern "bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" --dir srpms
       - name: Install COPR CLI
@@ -49,27 +59,52 @@ jobs:
           install -d -m 0700 "${HOME}/.config"
           umask 077
           printf '[copr-cli]\nlogin = %s\nusername = %s\ntoken = %s\ncopr_url = https://copr.fedorainfracloud.org\n' "${COPR_LOGIN}" "${COPR_USERNAME}" "${COPR_TOKEN}" > "${HOME}/.config/copr"
-      - name: Submit SRPM to all four chroots
+      - name: Reuse an existing COPR submission or submit once
         id: submit
         env:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           RPM_RELEASE: ${{ inputs.rpm_release }}
         run: |
           set -Eeuo pipefail
-          VERSION="${VERSION#v}"
-          set -o pipefail
-          copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" 2>&1 | tee copr-submit.log
-          BUILD_ID="$(sed -nE 's/^Created builds: ([0-9]+).*$/\1/p' copr-submit.log | head -n1)"
-          if [[ ! "${BUILD_ID}" =~ ^[0-9]+$ ]]; then
-            echo "::error::Could not determine COPR build ID from copr-cli output."
-            cat copr-submit.log
-            exit 1
+          TAG="bun-v${VERSION}"
+          STATE_FILE="COPR-SUBMITTED-${RPM_RELEASE}.json"
+          SUCCESS_FILE="COPR-SUCCESS-${RPM_RELEASE}.json"
+          mkdir -p copr-state
+          ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          if grep -Fxq "${SUCCESS_FILE}" <<< "${ASSET_NAMES}"; then
+            gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${SUCCESS_FILE}" --dir copr-state
+            python3 scripts/copr-submission-state.py validate-success --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${SUCCESS_FILE}"
+            echo "already_successful=true" >> "${GITHUB_OUTPUT}"
+            echo "COPR publication is already verified for ${VERSION}-${RPM_RELEASE}; skipping duplicate submission."
+            exit 0
+          fi
+          if grep -Fxq "${STATE_FILE}" <<< "${ASSET_NAMES}"; then
+            gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
+            BUILD_ID="$(python3 scripts/copr-submission-state.py read-submission --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}")"
+            echo "Resuming existing COPR build ${BUILD_ID}; no duplicate submission."
+          else
+            # Persist a durable claim BEFORE contacting COPR; unresolved claims fail closed.
+            python3 scripts/copr-submission-state.py create-claim --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}" --output "copr-state/${STATE_FILE}"
+            gh release upload "${TAG}" "copr-state/${STATE_FILE}" --repo "${GITHUB_REPOSITORY}"
+            set -o pipefail
+            copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" 2>&1 | tee copr-submit.log
+            BUILD_ID="$(sed -nE 's/^Created builds: ([0-9]+).*$/\1/p' copr-submit.log | head -n1)"
+            if [[ ! "${BUILD_ID}" =~ ^[0-9]+$ ]]; then
+              echo "::error::COPR may have accepted the request, but no build ID was recovered."
+              echo "::error::The submitting claim is retained; reconcile COPR before retrying."
+              cat copr-submit.log
+              exit 1
+            fi
+            python3 scripts/copr-submission-state.py mark-submitted --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --build-id "${BUILD_ID}" --input "copr-state/${STATE_FILE}"
+            gh release upload "${TAG}" "copr-state/${STATE_FILE}" --clobber --repo "${GITHUB_REPOSITORY}"
+            echo "Submitted COPR build: https://copr.fedorainfracloud.org/coprs/build/${BUILD_ID}"
           fi
           echo "build_id=${BUILD_ID}" >> "${GITHUB_OUTPUT}"
-          echo "Submitted COPR build: https://copr.fedorainfracloud.org/coprs/build/${BUILD_ID}"
 
       - name: Monitor all COPR chroots and diagnose failures
+        if: steps.submit.outputs.already_successful != 'true'
         env:
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
           VERSION: ${{ inputs.version }}
@@ -77,7 +112,6 @@ jobs:
           COPR_PROJECT: ${{ secrets.COPR_PROJECT }}
         run: |
           set -Eeuo pipefail
-          VERSION="${VERSION#v}"
           COPR_OWNER="${COPR_PROJECT%%/*}"
           COPR_NAME="${COPR_PROJECT#*/}"
           python3 scripts/wait-for-copr-builds.py \
@@ -91,7 +125,49 @@ jobs:
             --interval 30 \
             --publish-timeout 1200 2>&1 | tee copr-monitor.log
 
+      - name: Release the submission claim after a terminal COPR failure
+        if: failure() && steps.submit.outputs.build_id != '' && steps.submit.outputs.already_successful != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ steps.submit.outputs.build_id }}
+          VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
+        run: |
+          set -Eeuo pipefail
+          TAG="bun-v${VERSION}"
+          if python3 - "${BUILD_ID}" <<'PY'
+          import json, sys, urllib.request, urllib.parse
+          build_id = sys.argv[1]
+          targets = ("fedora-44-x86_64", "fedora-45-x86_64", "fedora-44-aarch64", "fedora-45-aarch64")
+          terminal = {"succeeded", "failed", "canceled", "cancelled", "skipped"}
+          states = {}
+          for chroot in targets:
+              query = urllib.parse.urlencode({"build_id": build_id, "chrootname": chroot})
+              url = "https://copr.fedorainfracloud.org/api_3/build-chroot?" + query
+              with urllib.request.urlopen(url, timeout=30) as response:
+                  payload = json.load(response)
+              item = payload.get("build_chroot", payload)
+              states[chroot] = str(item.get("state") or item.get("status") or "").lower()
+          print("COPR terminal states:", json.dumps(states, sort_keys=True))
+          if all(state in terminal for state in states.values()) and any(state != "succeeded" for state in states.values()):
+              print("All chroots reached terminal states and at least one failed; allowing a fresh retry.")
+              raise SystemExit(10)
+          print("COPR may still be running or the failure was transient; keep the submission claim.")
+          PY
+          then
+            status=0
+          else
+            status=$?
+          fi
+          if [[ "${status}" -eq 10 ]]; then
+            gh release delete-asset "${TAG}" "COPR-SUBMITTED-${RPM_RELEASE}.json" --yes --repo "${GITHUB_REPOSITORY}"
+          elif [[ "${status}" -ne 0 ]]; then
+            echo "::warning::Could not prove all COPR chroots failed; keeping the claim to prevent duplicate builds."
+          fi
+        continue-on-error: true
+
       - name: Record successful COPR publication
+        if: steps.submit.outputs.already_successful != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -99,7 +175,7 @@ jobs:
           BUILD_ID: ${{ steps.submit.outputs.build_id }}
         run: |
           set -Eeuo pipefail
-          VERSION="${VERSION#v}"
           printf '{\n  "version": "%s",\n  "rpm_release": "%s",\n  "copr_build_id": "%s",\n  "verified_at": "%s"\n}\n' \
             "${VERSION}" "${RPM_RELEASE}" "${BUILD_ID}" "$(date -u --iso-8601=seconds)" > "COPR-SUCCESS-${RPM_RELEASE}.json"
           gh release upload "bun-v${VERSION}" "COPR-SUCCESS-${RPM_RELEASE}.json" --clobber --repo "${GITHUB_REPOSITORY}"
+          gh release delete-asset "bun-v${VERSION}" "COPR-SUBMITTED-${RPM_RELEASE}.json" --yes --repo "${GITHUB_REPOSITORY}"
