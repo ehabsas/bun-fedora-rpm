@@ -198,7 +198,7 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a
         with:
           ref: main
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -226,7 +226,7 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a
         with:
           ref: main
           fetch-depth: 0
@@ -234,13 +234,14 @@ jobs:
         with:
           name: bun-srpm
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: bun-generated-spec
           path: release-assets
       - name: Validate and checksum release assets
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           cd release-assets
@@ -255,6 +256,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds all binary RPMs; GitHub Actions stops after submission."
@@ -267,6 +269,7 @@ jobs:
       - name: Commit generated SPEC to main
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          RPM_RELEASE: ${{ needs.resolve.outputs.rpm_release }}
           BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
         run: |
           set -Eeuo pipefail
