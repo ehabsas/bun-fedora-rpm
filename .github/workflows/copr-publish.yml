@@ -101,5 +101,5 @@ jobs:
           set -Eeuo pipefail
           VERSION="${VERSION#v}"
           printf '{\n  "version": "%s",\n  "rpm_release": "%s",\n  "copr_build_id": "%s",\n  "verified_at": "%s"\n}\n' \
-            "${VERSION}" "${RPM_RELEASE}" "${BUILD_ID}" "$(date -u --iso-8601=seconds)" > COPR-SUCCESS.json
-          gh release upload "bun-v${VERSION}" COPR-SUCCESS.json --clobber --repo "${GITHUB_REPOSITORY}"
+            "${VERSION}" "${RPM_RELEASE}" "${BUILD_ID}" "$(date -u --iso-8601=seconds)" > "COPR-SUCCESS-${RPM_RELEASE}.json"
+          gh release upload "bun-v${VERSION}" "COPR-SUCCESS-${RPM_RELEASE}.json" --clobber --repo "${GITHUB_REPOSITORY}"
