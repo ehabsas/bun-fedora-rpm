@@ -198,7 +198,8 @@ def update_spec(spec_text: str, version: str, entry: str, release_number: int = 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", required=True)\n    parser.add_argument("--release", type=int, default=1)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--release", type=int, default=1)
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--token", default=None)
@@ -206,7 +207,8 @@ def main() -> int:
     try:
         tag, previous, release_date = release_history(args.version, args.token)
         commits, base = commits_between(previous, tag, args.token)
-        if args.release < 1:\n            raise ValueError("RPM release number must be a positive integer")\n        entry = render_entry(args.version, release_date, commits, args.release)
+        if args.release < 1:
+            raise ValueError("RPM release number must be a positive integer")\n        entry = render_entry(args.version, release_date, commits, args.release)
         original = args.spec.read_text(encoding="utf-8")
         updated = update_spec(original, args.version, entry, args.release)
         args.output.parent.mkdir(parents=True, exist_ok=True)
