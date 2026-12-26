@@ -70,6 +70,10 @@ else
   python3 /work/scripts/generate-rpm-changelog.py "${GENERATOR_ARGS[@]}"
 fi
 
+# Sanitize every historical changelog entry as well as newly generated ones.
+# This protects existing bun.spec history before any RPM query expands macros.
+python3 /work/scripts/sanitize-rpm-changelog.py --spec "${SPEC_FILE}"
+
 ACTUAL_VERSION="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{VERSION}\n' | head -n1)"
 RPM_RELEASE="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{RELEASE}\n' | head -n1)"
 RPM_RELEASE_NUMBER="${RPM_RELEASE%.fc44}"
