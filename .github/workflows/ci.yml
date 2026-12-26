@@ -63,8 +63,8 @@ jobs:
               dnf -y install rpm-build unzip
               rpmspec --parse /work/bun.spec > /tmp/bun-parsed.spec
               grep -Fq "LLVM_MAJOR=" /tmp/bun-parsed.spec
-              grep -Fq "clang-\\${LLVM_MAJOR}" /tmp/bun-parsed.spec
-              grep -Fq "lib/clang/\\${LLVM_MAJOR}" /tmp/bun-parsed.spec
+              grep -Fq "clang-\${LLVM_MAJOR}" /tmp/bun-parsed.spec
+              grep -Fq "lib/clang/\${LLVM_MAJOR}" /tmp/bun-parsed.spec
               rpmspec --parse --define "bun_release 2" /work/bun.spec > /tmp/bun-release-2.spec
               grep -Eq '^Release:[[:space:]]+2\.fc44$' /tmp/bun-release-2.spec
               bash /work/scripts/build-srpm.sh "${VERSION}"
