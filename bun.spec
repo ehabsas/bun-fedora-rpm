@@ -98,7 +98,7 @@ printf 'Using upstream Bun Git revision: %s\n' "${GIT_SHA}"
 git config --global --add safe.directory '*'
 
 # Read the Rust toolchain from this exact upstream source release.
-RUST_TOOLCHAIN_CHANNEL="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' rust-toolchain.toml)"
+RUST_TOOLCHAIN_CHANNEL="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml)"
 if [[ ! "${RUST_TOOLCHAIN_CHANNEL}" =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
     echo "Could not resolve a dated Rust nightly from upstream rust-toolchain.toml." >&2
     cat rust-toolchain.toml >&2
@@ -178,11 +178,11 @@ import sys
 
 source = pathlib.Path("scripts/build/ci-images/spec.ts").read_text(encoding="utf-8")
 llvm = re.search(
-    r'\\bllvm:\\s*\\{\\s*version:\\s*"([^"]+)"[\\s\\S]*?sha256:\\s*\\{\\s*x64:\\s*"([0-9a-f]{64})",\\s*aarch64:\\s*"([0-9a-f]{64})"',
+    r'\bllvm:\s*\{\s*version:\s*"([^"]+)"[\s\S]*?sha256:\s*\{\s*x64:\s*"([0-9a-f]{64})",\s*aarch64:\s*"([0-9a-f]{64})"',
     source,
 )
 icu = re.search(
-    r'\\bicu:\\s*\\{\\s*directory:\\s*"([^"]+)",\\s*name:\\s*"([^"]+)",\\s*version:\\s*"([^"]+)"[\\s\\S]*?sha256:\\s*\\{\\s*x64:\\s*"([0-9a-f]{64})",\\s*aarch64:\\s*"([0-9a-f]{64})"',
+    r'\bicu:\s*\{\s*directory:\s*"([^"]+)",\s*name:\s*"([^"]+)",\s*version:\s*"([^"]+)"[\s\S]*?sha256:\s*\{\s*x64:\s*"([0-9a-f]{64})",\s*aarch64:\s*"([0-9a-f]{64})"',
     source,
 )
 if not llvm or not icu:
