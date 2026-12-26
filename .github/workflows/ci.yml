@@ -62,7 +62,8 @@ jobs:
               set -Eeuo pipefail
               dnf -y install rpm-build unzip
               rpmspec --parse /work/bun.spec >/dev/null
-              rpmspec --parse --define "bun_release 2" /work/bun.spec | grep -Eq '^Release:[[:space:]]+2\\.fc44              bash /work/scripts/build-srpm.sh "${VERSION}"
+              rpmspec --parse --define "bun_release 2" /work/bun.spec | grep -Eq '^Release:[[:space:]]+2\.fc44$'
+              bash /work/scripts/build-srpm.sh "${VERSION}"
               SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
               test -s "${SRPM}"
               echo "Built SRPM metadata:"
