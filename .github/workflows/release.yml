@@ -323,6 +323,21 @@ jobs:
         run: |
           set -Eeuo pipefail
           NOTES="One universal Bun SRPM for Fedora 44/45 on x86_64 and aarch64. COPR builds and verifies all four binary RPM variants before marking the release complete."
+          # Publish the retryable claim together with the SRPM, so a later failure
+          # in this job cannot leave an SRPM without a COPR record.
+          python3 scripts/copr-submission-state.py create-claim \
+            --version "${VERSION}" --rpm-release "${RPM_RELEASE}" \
+            --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --output "release-assets/COPR-SUBMITTED-${RPM_RELEASE}.json"
+          # Rebuild the checksum manifest after adding the claim, so every
+          # published payload asset is covered by SHA256SUMS.
+          (
+            cd release-assets
+            CHECKSUMS_TMP="$(mktemp)"
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\\0' | sort -z | xargs -0 sha256sum > "${CHECKSUMS_TMP}"
+            mv "${CHECKSUMS_TMP}" SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
             gh release edit "${TAG}" --title "Bun ${VERSION} - Fedora SRPM" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
@@ -348,9 +363,10 @@ jobs:
     name: Submit SRPM to COPR
     needs: [resolve, publish]
     if: >-
-      always() &&
+      !cancelled() &&
       needs.resolve.outputs.should_submit_copr == 'true' &&
-      (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+      (needs.publish.result == 'success' ||
+       (needs.publish.result == 'skipped' && needs.resolve.outputs.should_build == 'false'))
     uses: ./.github/workflows/copr-publish.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
