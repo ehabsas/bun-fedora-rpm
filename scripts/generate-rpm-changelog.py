@@ -15,6 +15,7 @@ from pathlib import Path
 API = "https://api.github.com"
 REPO = "oven-sh/bun"
 PACKAGER = "Ehab El-Gedawy <ehabsas@gmail.com>"
+MAX_ITEMS_PER_SECTION = 6
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$")
 SKIP = re.compile(
     r"^(?:test|tests|ci|build|docs?|chore|refactor|style|format|lint|"
@@ -161,6 +162,16 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict], relea
         sha = commit.get("sha", "")
         short = sha[:7] if sha else ""
         groups[section].append(f"- {subject}" + (f" ({short})" if short else ""))
+
+    # Keep RPM changelogs scannable: retain the six newest useful changes
+    # in each category and point readers to the complete upstream release notes.
+    for section, bullets in groups.items():
+        omitted = max(0, len(bullets) - MAX_ITEMS_PER_SECTION)
+        groups[section] = bullets[:MAX_ITEMS_PER_SECTION]
+        if omitted:
+            groups[section].append(
+                f"- {omitted} additional upstream changes omitted; see the release notes."
+            )
 
     meaningful = sum(map(len, groups.values()))
     if meaningful == 0:

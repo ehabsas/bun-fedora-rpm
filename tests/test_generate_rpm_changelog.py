@@ -71,6 +71,17 @@ class ChangelogTests(unittest.TestCase):
             result_two,
         )
 
+    def test_render_limits_each_changelog_category(self):
+        commits = [
+            {"sha": f"{index:040x}", "commit": {"message": f"Add support for API feature {index}"}}
+            for index in range(10)
+        ]
+        entry = changelog.render_entry("1.5.0", dt.date(2026, 12, 18), commits)
+        self.assertIn("4 additional upstream changes omitted", entry)
+        self.assertIn("API feature 0", entry)
+        self.assertIn("API feature 5", entry)
+        self.assertNotIn("API feature 6", entry)
+
     def test_fails_if_no_user_facing_changes(self):
         with self.assertRaises(RuntimeError):
             changelog.render_entry(
