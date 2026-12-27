@@ -58,7 +58,19 @@ jobs:
               --version "${VERSION}" --rpm-release "${RPM_RELEASE}" \
               --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}" \
               --output "copr-state/${STATE_FILE}"
-            gh release upload "${TAG}" "copr-state/${STATE_FILE}" --repo "${GITHUB_REPOSITORY}"
+            if ! gh release upload "${TAG}" "copr-state/${STATE_FILE}" --repo "${GITHUB_REPOSITORY}"; then
+              echo "Initial claim upload failed; checking whether another run created the durable claim."
+              gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' > copr-state/release-assets.txt
+              if ! grep -Fxq "${STATE_FILE}" copr-state/release-assets.txt; then
+                echo "::error::Claim upload failed and no matching release asset exists; refusing to contact COPR."
+                exit 1
+              fi
+              gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
+              python3 scripts/copr-submission-state.py validate-claim \
+                --version "${VERSION}" --rpm-release "${RPM_RELEASE}" \
+                --input "copr-state/${STATE_FILE}"
+              echo "Recovered the already-persisted claim after an upload collision."
+            fi
           fi
 
       - name: Download the one SRPM

@@ -42,6 +42,23 @@ def validate_submission(data: dict, version: str, rpm_release: str) -> str:
         raise ValueError(f"Unexpected submission state {data.get('status')!r} for a recorded build ID")
     return str(build_id)
 
+def validate_claim(data: dict, version: str, rpm_release: str) -> str:
+    """Validate a durable claim recovered after a release-asset upload race."""
+    validate_identity(version, rpm_release)
+    if data.get("version") != version or str(data.get("rpm_release")) != rpm_release:
+        raise ValueError("COPR claim does not match the requested version and RPM release")
+    status = data.get("status")
+    if status == "preflight":
+        return status
+    if status == "submitted":
+        validate_submission(data, version, rpm_release)
+        return status
+    raise ValueError(
+        f"Existing COPR claim has non-resumable status {status!r}; "
+        "refusing to submit or reuse this SRPM."
+    )
+
+
 def validate_success(data: dict, version: str, rpm_release: str) -> str:
     build_id = validate_submission({**data, "status": "submitted"}, version, rpm_release)
     if not data.get("verified_at"):
@@ -130,6 +147,9 @@ def main() -> int:
     p = sub.add_parser("read-submission")
     p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
     p.add_argument("--input", type=Path, required=True)
+    p = sub.add_parser("validate-claim")
+    p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
+    p.add_argument("--input", type=Path, required=True)
     p = sub.add_parser("validate-success")
     p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
     p.add_argument("--input", type=Path, required=True)
@@ -148,6 +168,8 @@ def main() -> int:
         elif args.command == "read-submission":
             validate_identity(args.version, args.rpm_release)
             print(validate_submission(load_json(args.input), args.version, args.rpm_release))
+        elif args.command == "validate-claim":
+            print(validate_claim(load_json(args.input), args.version, args.rpm_release))
         elif args.command == "validate-success":
             validate_identity(args.version, args.rpm_release)
             print(validate_success(load_json(args.input), args.version, args.rpm_release))

@@ -100,7 +100,7 @@ jobs:
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_EXISTS=true
             ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
-            EXISTING_RELEASE="$(sed -nE -e "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" -e 's/^COPR-(SUBMITTED|SUCCESS|FAILED)-([0-9]+)\.json$/\2/p' <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
+            EXISTING_RELEASE="$(printf '%s\n' "${ASSET_NAMES}" | python3 scripts/read-existing-rpm-release.py --version "${VERSION}")"
             if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
             if grep -Fxq "bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" <<< "${ASSET_NAMES}"; then SRPM_EXISTS=true; fi
             if grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi

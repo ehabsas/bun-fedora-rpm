@@ -16,6 +16,7 @@ on:
       - "scripts/build-relinking-bundle.sh"
       - "scripts/export-relinking-command.ts"
       - "scripts/test-relinking-build.py"
+      - "scripts/build-srpm.sh"
       - "bun.spec"
   workflow_dispatch:
     inputs:

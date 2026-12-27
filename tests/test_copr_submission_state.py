@@ -78,6 +78,52 @@ class CoprSubmissionStateTests(unittest.TestCase):
             self.assertEqual(transition.returncode, 0, transition.stderr)
             self.assertEqual(json.loads(state.read_text())["status"], "submitting")
 
+    def test_validate_claim_accepts_matching_preflight_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0", "rpm_release": "3", "status": "preflight",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "validate-claim", "--version", "1.5.0", "--rpm-release", "3",
+                "--input", str(state),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "preflight")
+
+    def test_validate_claim_accepts_matching_submitted_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0", "rpm_release": "3",
+                "status": "submitted", "copr_build_id": "67890",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "validate-claim", "--version", "1.5.0", "--rpm-release", "3",
+                "--input", str(state),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "submitted")
+
+    def test_validate_claim_rejects_mismatched_identity_and_ambiguous_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0", "rpm_release": "3", "status": "submitting",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "validate-claim", "--version", "1.5.0", "--rpm-release", "3",
+                "--input", str(state),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("non-resumable status", result.stderr)
+            result = self.run_cli(
+                "validate-claim", "--version", "1.5.0", "--rpm-release", "4",
+                "--input", str(state),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match", result.stderr)
+
     def test_mark_submitting_rejects_submitted_claim(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "submission.json"
