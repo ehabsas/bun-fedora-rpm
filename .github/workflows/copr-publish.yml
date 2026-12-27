@@ -31,6 +31,32 @@ jobs:
           python3 scripts/copr-submission-state.py validate-input --version "${VERSION}" --rpm-release "${RPM_RELEASE}"
       - name: Enforce LGPL relinking compliance gate
         run: scripts/check-relinking-status.sh
+      - name: Persist a retryable preflight claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
+        run: |
+          set -Eeuo pipefail
+          TAG="bun-v${VERSION}"
+          STATE_FILE="COPR-SUBMITTED-${RPM_RELEASE}.json"
+          mkdir -p copr-state
+          ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          if grep -Fxq "${STATE_FILE}" <<< "${ASSET_NAMES}"; then
+            gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
+            STATUS="$(jq -r '.status // "legacy/unknown"' "copr-state/${STATE_FILE}")"
+            if [[ "${STATUS}" != "preflight" && "${STATUS}" != "submitted" ]]; then
+              echo "::error::Existing COPR state is '${STATUS}'; refusing any resubmission."
+              exit 1
+            fi
+          else
+            python3 scripts/copr-submission-state.py create-claim \
+              --version "${VERSION}" --rpm-release "${RPM_RELEASE}" \
+              --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+              --output "copr-state/${STATE_FILE}"
+            gh release upload "${TAG}" "copr-state/${STATE_FILE}" --repo "${GITHUB_REPOSITORY}"
+          fi
+
       - name: Download the one SRPM
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,12 +104,23 @@ jobs:
           fi
           if grep -Fxq "${STATE_FILE}" <<< "${ASSET_NAMES}"; then
             gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
-            BUILD_ID="$(python3 scripts/copr-submission-state.py read-submission --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}")"
-            echo "Resuming existing COPR build ${BUILD_ID}; no duplicate submission."
+            STATE_STATUS="$(jq -r '.status // "legacy/unknown"' "copr-state/${STATE_FILE}")"
+            if [[ "${STATE_STATUS}" == "submitted" ]]; then
+              BUILD_ID="$(python3 scripts/copr-submission-state.py read-submission --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}")"
+              echo "Resuming existing COPR build ${BUILD_ID}; no duplicate submission."
+            elif [[ "${STATE_STATUS}" == "preflight" ]]; then
+              python3 scripts/copr-submission-state.py mark-submitting --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}"
+              gh release upload "${TAG}" "copr-state/${STATE_FILE}" --clobber --repo "${GITHUB_REPOSITORY}"
+              set -o pipefail
+            else
+              echo "::error::COPR state is '${STATE_STATUS}'; refusing to submit or reuse this SRPM."
+              exit 1
+            fi
           else
-            # Persist a durable claim BEFORE contacting COPR; unresolved claims fail closed.
-            python3 scripts/copr-submission-state.py create-claim --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}" --output "copr-state/${STATE_FILE}"
-            gh release upload "${TAG}" "copr-state/${STATE_FILE}" --repo "${GITHUB_REPOSITORY}"
+            echo "::error::Missing durable COPR preflight claim; refusing to submit."
+            exit 1
+          fi
+          if [[ -z "${BUILD_ID:-}" ]]; then
             set -o pipefail
             copr-cli build --nowait --enable-net on --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 --chroot fedora-44-aarch64 --chroot fedora-45-aarch64 "${COPR_PROJECT}" "srpms/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" 2>&1 | tee copr-submit.log
             BUILD_ID="$(sed -nE 's/^Created builds: ([0-9]+).*$/\1/p' copr-submit.log | head -n1)"
