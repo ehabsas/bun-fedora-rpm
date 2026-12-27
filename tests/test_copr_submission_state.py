@@ -62,6 +62,36 @@ class CoprSubmissionStateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "67890")
 
+    def test_preflight_claim_can_transition_to_submitting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            created = self.run_cli(
+                "create-claim", "--version", "1.5.0", "--rpm-release", "3",
+                "--run-id", "42", "--run-attempt", "1", "--output", str(state),
+            )
+            self.assertEqual(created.returncode, 0, created.stderr)
+            self.assertEqual(json.loads(state.read_text())["status"], "preflight")
+            transition = self.run_cli(
+                "mark-submitting", "--version", "1.5.0", "--rpm-release", "3",
+                "--input", str(state),
+            )
+            self.assertEqual(transition.returncode, 0, transition.stderr)
+            self.assertEqual(json.loads(state.read_text())["status"], "submitting")
+
+    def test_mark_submitting_rejects_submitted_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "submission.json"
+            state.write_text(json.dumps({
+                "version": "1.5.0", "rpm_release": "3",
+                "status": "submitted", "copr_build_id": "67890",
+            }), encoding="utf-8")
+            result = self.run_cli(
+                "mark-submitting", "--version", "1.5.0", "--rpm-release", "3",
+                "--input", str(state),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Expected a preflight claim", result.stderr)
+
     def test_mark_failed_rejects_nonterminal_chroots(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "submission.json"
