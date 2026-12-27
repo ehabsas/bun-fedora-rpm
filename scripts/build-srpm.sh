@@ -67,7 +67,8 @@ if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   GENERATOR_ARGS+=(--token "${GITHUB_TOKEN}")
 fi
 if grep -q "^Version:[[:space:]]*${VERSION}$" /work/bun.spec \
-    && [[ "$(awk '/^\* / { print $NF; exit }' /work/bun.spec)" == "${VERSION}-${RPM_RELEASE_NUMBER}" ]] \\n    && grep -Fqx "%{!?bun_release: %global bun_release ${RPM_RELEASE_NUMBER}}" /work/bun.spec; then
+    && [[ "$(awk '/^\* / { print $NF; exit }' /work/bun.spec)" == "${VERSION}-${RPM_RELEASE_NUMBER}" ]] \
+    && grep -Fqx "%{!?bun_release: %global bun_release ${RPM_RELEASE_NUMBER}}" /work/bun.spec; then
   echo "Using the already-generated SPEC for Bun ${VERSION}."
   install -m 0644 /work/bun.spec "${SPEC_FILE}"
 else
