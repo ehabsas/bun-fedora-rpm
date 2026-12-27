@@ -65,6 +65,7 @@ jobs:
                 echo "::error::Claim upload failed and no matching release asset exists; refusing to contact COPR."
                 exit 1
               fi
+              rm -f "copr-state/${STATE_FILE}"
               gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
               python3 scripts/copr-submission-state.py validate-claim \
                 --version "${VERSION}" --rpm-release "${RPM_RELEASE}" \
