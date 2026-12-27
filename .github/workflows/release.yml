@@ -95,6 +95,7 @@ jobs:
           SRPM_EXISTS=false
           RPM_RELEASE=1
           ASSET_NAMES=""
+          EXISTING_RELEASE=""
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_EXISTS=true
