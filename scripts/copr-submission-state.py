@@ -58,9 +58,20 @@ def create_claim(args: argparse.Namespace) -> None:
     validate_identity(args.version, args.rpm_release)
     write_json(args.output, {
         "version": args.version, "rpm_release": args.rpm_release,
-        "status": "submitting", "run_id": args.run_id, "run_attempt": args.run_attempt,
+        "status": "preflight", "run_id": args.run_id, "run_attempt": args.run_attempt,
         "claimed_at": datetime.now(timezone.utc).isoformat(),
     })
+
+
+def mark_submitting(args: argparse.Namespace) -> None:
+    validate_identity(args.version, args.rpm_release)
+    data = load_json(args.input)
+    if data.get("version") != args.version or str(data.get("rpm_release")) != args.rpm_release:
+        raise ValueError("Refusing to update a preflight claim for a different version or RPM release")
+    if data.get("status") != "preflight":
+        raise ValueError(f"Expected a preflight claim, found {data.get('status')!r}")
+    data.update(status="submitting", submitting_at=datetime.now(timezone.utc).isoformat())
+    write_json(args.input, data)
 
 def mark_submitted(args: argparse.Namespace) -> None:
     validate_identity(args.version, args.rpm_release)
@@ -106,6 +117,9 @@ def main() -> int:
     p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
     p.add_argument("--run-id", required=True); p.add_argument("--run-attempt", required=True)
     p.add_argument("--output", type=Path, required=True)
+    p = sub.add_parser("mark-submitting")
+    p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
+    p.add_argument("--input", type=Path, required=True)
     p = sub.add_parser("mark-submitted")
     p.add_argument("--version", required=True); p.add_argument("--rpm-release", required=True)
     p.add_argument("--build-id", required=True); p.add_argument("--input", type=Path, required=True)
@@ -125,6 +139,8 @@ def main() -> int:
             validate_identity(args.version, args.rpm_release)
         elif args.command == "create-claim":
             create_claim(args)
+        elif args.command == "mark-submitting":
+            mark_submitting(args)
         elif args.command == "mark-submitted":
             mark_submitted(args)
         elif args.command == "mark-failed":
