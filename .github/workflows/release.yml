@@ -45,7 +45,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           HOUR="$(TZ=Africa/Cairo date +%H)"
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" && "${HOUR}" -lt 4 ]]; then
+          HOUR_DECIMAL="$((10#${HOUR}))"
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]] && (( HOUR_DECIMAL < 4 )); then
             echo "Cairo time is before 04:00; waiting for the next hourly retry."
             echo "run_allowed=false" >> "${GITHUB_OUTPUT}"
             exit 0
