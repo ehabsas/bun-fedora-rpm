@@ -170,7 +170,7 @@ def render_entry(version: str, release_date: dt.date, commits: list[dict], relea
         groups[section] = bullets[:MAX_ITEMS_PER_SECTION]
         if omitted:
             groups[section].append(
-                f"  - {omitted} additional upstream changes omitted; see the release notes."
+                f"- {omitted} additional upstream changes omitted; see the release notes."
             )
 
     meaningful = sum(map(len, groups.values()))
