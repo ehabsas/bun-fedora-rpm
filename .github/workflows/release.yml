@@ -99,12 +99,11 @@ jobs:
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_EXISTS=true
             ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
-            EXISTING_RELEASE="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
-            if [[ -n "${EXISTING_RELEASE}" ]]; then
-              RPM_RELEASE="${EXISTING_RELEASE}"
-              SRPM_EXISTS=true
-            fi
-            if [[ "${SRPM_EXISTS}" == "true" ]] && grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
+            EXISTING_RELEASE="$(sed -nE -e "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" -e 's/^COPR-(SUBMITTED|SUCCESS|FAILED)-([0-9]+)\.json$/\2/p' <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
+            SRPM_RELEASES="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" <<< "${ASSET_NAMES}")"
+            if [[ -n "${SRPM_RELEASES}" ]]; then SRPM_EXISTS=true; fi
+            if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
+            if grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
           fi
 
           if [[ "${RELEASE_EXISTS}" == "true" && "${COPR_SUCCESS}" == "true" && "${FORCE}" != "true" ]]; then
@@ -114,12 +113,15 @@ jobs:
           elif [[ "${FORCE}" == "true" ]]; then
             # A force run must always create a new SRPM identity. Never reuse an
             # SRPM that COPR may already have rejected or accepted.
-            if [[ "${SRPM_EXISTS}" == "true" ]]; then
-              RPM_RELEASE="$((RPM_RELEASE + 1))"
+            if [[ -n "${EXISTING_RELEASE}" ]]; then
+              RPM_RELEASE="$((EXISTING_RELEASE + 1))"
             fi
             SHOULD_BUILD=true
             SHOULD_SUBMIT_COPR=true
             echo "Forced fresh build selected; using new RPM release ${RPM_RELEASE}."
+          elif [[ "${RELEASE_EXISTS}" == "true" && "${SRPM_EXISTS}" == "false" && -n "${EXISTING_RELEASE}" ]]; then
+            echo "::error::COPR state exists for RPM release ${EXISTING_RELEASE} but its SRPM asset is missing; refusing to recreate or reuse that identity. Use force to create a higher release."
+            exit 1
           elif [[ "${RELEASE_EXISTS}" == "true" && "${SRPM_EXISTS}" == "true" ]]; then
             STATE_FILE="COPR-SUBMITTED-${RPM_RELEASE}.json"
             FAILED_FILE="COPR-FAILED-${RPM_RELEASE}.json"
@@ -135,14 +137,19 @@ jobs:
                 echo "::error::COPR release ${VERSION}-${RPM_RELEASE} reached terminal failure; use force to build a new SRPM with a higher RPM Release."
                 exit 1
               fi
-              if [[ "${STATE_STATUS}" != "submitted" && "${STATE_STATUS}" != "legacy/unknown" ]]; then
+              if [[ "${STATE_STATUS}" == "preflight" ]]; then
+                SHOULD_BUILD=false
+                SHOULD_SUBMIT_COPR=true
+                echo "Retrying preflight for ${VERSION}-${RPM_RELEASE}; no COPR request was made."
+              elif [[ "${STATE_STATUS}" == "submitted" || "${STATE_STATUS}" == "legacy/unknown" ]]; then
+                BUILD_ID="$(python3 scripts/copr-submission-state.py read-submission --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}")"
+                SHOULD_BUILD=false
+                SHOULD_SUBMIT_COPR=true
+                echo "Resuming COPR build ${BUILD_ID} for existing SRPM ${VERSION}-${RPM_RELEASE}; no rebuild or duplicate submission."
+              else
                 echo "::error::COPR submission state is '${STATE_STATUS}' with no safely resumable build. Reconcile COPR manually; do not resubmit this SRPM."
                 exit 1
               fi
-              BUILD_ID="$(python3 scripts/copr-submission-state.py read-submission --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}")"
-              SHOULD_BUILD=false
-              SHOULD_SUBMIT_COPR=true
-              echo "Resuming COPR build ${BUILD_ID} for existing SRPM ${VERSION}-${RPM_RELEASE}; no rebuild or duplicate submission."
             else
               echo "::error::Existing SRPM bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm has no durable COPR submission record."
               echo "::error::Cannot distinguish an unsubmitted SRPM from an interrupted submission. Reconcile COPR; use force only to build a new SRPM with an incremented RPM Release."
