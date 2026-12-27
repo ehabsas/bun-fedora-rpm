@@ -14,7 +14,7 @@ This bundle contains the Bun source tree, the pinned WebKit checkout, the genera
 
 ## Relinking
 
-Install the same native build toolchain used for the RPM. This packaging uses Fedora's system LLVM/Clang through Bun's explicit toolchain override (Fedora 44 provides LLVM 22.x; Fedora 45 provides LLVM 23.x). The manifest records the exact compiler version. Also install CMake, Go, Perl, ICU development files, static libatomic/libstdc++, and the pinned Rust nightly with `rust-src`.
+Install the same native build toolchain used for the RPM. Fedora 44 uses the upstream-pinned LLVM/Clang 23.1.1 toolchain and a private ICU 70 compatibility library; Fedora 45 uses its system LLVM/Clang 23.x toolchain. The manifest records the exact compiler version and WebKit revision used for the package. Also install CMake, Go, Perl, ICU development files, static libatomic/libstdc++, and the pinned Rust nightly with `rust-src`.
 
 Extract the archive into a writable directory, then:
 
@@ -26,4 +26,4 @@ The response files use paths relative to `build/release-local` for bundled objec
 
 For a full source rebuild instead of an object-only relink, restore the JavaScript build dependencies first with `bun install --frozen-lockfile`, then put `build/release-local` on `PATH` and run `bun run build:release:local` from the source root. The object-only relink path does not require `node_modules`.
 
-This bundle is provided to support the LGPL relinking requirement. It is **not marked verified** until the independent test modifies JavaScriptCore, rebuilds the affected object, successfully relinks Bun, and passes runtime checks on all four Fedora 44/45 and x86_64/aarch64 combinations.
+This bundle is provided to support the LGPL relinking requirement. The packaging's independent validation has passed for Fedora 44/45 on x86_64 and aarch64: it modifies JavaScriptCore, rebuilds the affected object, relinks Bun, and runs runtime smoke checks. See the recorded validation in `packaging/relinking-status` and the linked GitHub Actions run in the repository README. This is packaging validation, not a third-party legal certification.
