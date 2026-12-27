@@ -52,7 +52,7 @@ jobs:
           set -Eeuo pipefail
           VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
           RPM_RELEASE="$(python3 scripts/read-rpm-release.py --spec bun.spec --version "${VERSION}")"
-          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e RPM_RELEASE -e GITHUB_TOKEN fedora:44 \
+          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION="${VERSION}" -e RPM_RELEASE="${RPM_RELEASE}" -e GITHUB_TOKEN fedora:44 \
             bash /work/scripts/build-srpm.sh "${VERSION}" "${RPM_RELEASE}"
           test -s "dist/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm"
 

@@ -87,7 +87,7 @@ import sys
 path = Path(sys.argv[1])
 release = sys.argv[2]
 text = path.read_text(encoding="utf-8")
-pattern = re.compile(r"(?m)^%\\{!\\?bun_release: %global bun_release [0-9]+\\}$")
+pattern = re.compile(r"(?m)^%\{!\?bun_release: %global bun_release [0-9]+\}$")
 replacement = "%{!?bun_release: %global bun_release " + release + "}"
 updated, count = pattern.subn(lambda _match: replacement, text)
 if count != 1:
