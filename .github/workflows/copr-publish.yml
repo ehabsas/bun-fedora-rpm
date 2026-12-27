@@ -42,6 +42,10 @@ jobs:
           STATE_FILE="COPR-SUBMITTED-${RPM_RELEASE}.json"
           mkdir -p copr-state
           ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          if grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then
+            echo "COPR success is already recorded; no preflight claim is needed."
+            exit 0
+          fi
           if grep -Fxq "${STATE_FILE}" <<< "${ASSET_NAMES}"; then
             gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${STATE_FILE}" --dir copr-state
             STATUS="$(jq -r '.status // "legacy/unknown"' "copr-state/${STATE_FILE}")"
