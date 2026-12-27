@@ -52,11 +52,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
-          [[ -n "${VERSION}" ]]
+          RPM_RELEASE="$(python3 scripts/read-rpm-release.py --spec bun.spec --version "${VERSION}")"
+          [[ -n "${VERSION}" && -n "${RPM_RELEASE}" ]]
           docker run --rm -i \
             --volume "${GITHUB_WORKSPACE}:/work" \
             --workdir /work \
             --env VERSION="${VERSION}" \
+            --env RPM_RELEASE="${RPM_RELEASE}" \
             --env GITHUB_TOKEN="${GITHUB_TOKEN}" \
             fedora:44 bash -s <<'FEDORA_SCRIPT'
           set -Eeuo pipefail
@@ -68,8 +70,8 @@ jobs:
           grep -Fq 'lib/clang/${LLVM_MAJOR}' /tmp/bun-parsed.spec
           rpmspec --parse --define 'bun_release 2' /work/bun.spec >/tmp/bun-release-2.spec
           grep -Eq '^Release:[[:space:]]+2[.]fc44$' /tmp/bun-release-2.spec
-          bash /work/scripts/build-srpm.sh "${VERSION}"
-          SRPM="/work/dist/bun-${VERSION}-1.fc44.src.rpm"
+          bash /work/scripts/build-srpm.sh "${VERSION}" "${RPM_RELEASE}"
+          SRPM="/work/dist/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm"
           test -s "${SRPM}"
           echo 'Built SRPM metadata:'
           rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\\n' "${SRPM}"
@@ -84,6 +86,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bun-srpm-ci-${{ github.sha }}
-          path: dist/bun-*-1.fc44.src.rpm
+          path: dist/bun-*.fc44.src.rpm
           if-no-files-found: error
           retention-days: 7

@@ -51,9 +51,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION="$(awk '$1 == "Version:" { print $2; exit }' bun.spec)"
-          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e GITHUB_TOKEN fedora:44 \
-            bash /work/scripts/build-srpm.sh "${VERSION}"
-          test -s "dist/bun-${VERSION}-1.fc44.src.rpm"
+          RPM_RELEASE="$(python3 scripts/read-rpm-release.py --spec bun.spec --version "${VERSION}")"
+          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work -e VERSION -e RPM_RELEASE -e GITHUB_TOKEN fedora:44 \
+            bash /work/scripts/build-srpm.sh "${VERSION}" "${RPM_RELEASE}"
+          test -s "dist/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm"
 
       - name: Test GitHub changelog generation
         run: python3 -m unittest discover -s tests -v

@@ -35,6 +35,8 @@ jobs:
   prepare-srpm:
     name: Validate packaging and prepare one source RPM
     runs-on: ubuntu-24.04
+    outputs:
+      rpm_release: ${{ steps.build_srpm.outputs.rpm_release }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
@@ -62,28 +64,32 @@ jobs:
           python3 -m unittest discover -s tests -v
 
       - name: Parse SPEC and build the single SRPM in Fedora 44
+        id: build_srpm
         env:
           VERSION: ${{ inputs.version || '1.5.0' }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
+          RPM_RELEASE="$(python3 scripts/read-rpm-release.py --spec bun.spec --version "${VERSION}")"
+          echo "rpm_release=${RPM_RELEASE}" >> "${GITHUB_OUTPUT}"
           docker run --rm \
             --volume "${GITHUB_WORKSPACE}:/work" \
             --workdir /work \
             --env VERSION="${VERSION}" \
+            --env RPM_RELEASE="${RPM_RELEASE}" \
             --env GITHUB_TOKEN="${GITHUB_TOKEN}" \
             fedora:44 bash -lc '
               set -Eeuo pipefail
               dnf -y install rpm-build unzip
               rpmspec --parse /work/bun.spec >/dev/null
-              bash /work/scripts/build-srpm.sh "${VERSION}"
-              test -s "/work/dist/bun-${VERSION}-1.fc44.src.rpm"
+              bash /work/scripts/build-srpm.sh "${VERSION}" "${RPM_RELEASE}"
+              test -s "/work/dist/bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm"
             '
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: bun-srpm-${{ inputs.version || '1.5.0' }}
-          path: dist/bun-${{ inputs.version || '1.5.0' }}-1.fc44.src.rpm
+          name: bun-srpm-${{ inputs.version || '1.5.0' }}-${{ steps.build_srpm.outputs.rpm_release }}
+          path: dist/bun-${{ inputs.version || '1.5.0' }}-${{ steps.build_srpm.outputs.rpm_release }}.fc44.src.rpm
           if-no-files-found: error
           retention-days: 2
 
@@ -112,7 +118,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: bun-srpm-${{ inputs.version || '1.5.0' }}
+          name: bun-srpm-${{ inputs.version || '1.5.0' }}-${{ needs.prepare-srpm.outputs.rpm_release }}
           path: srpms
       - name: Free runner disk space for the WebKit source build
         run: |
@@ -125,6 +131,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version || '1.5.0' }}
           FEDORA_VERSION: ${{ matrix.fedora }}
+          RPM_RELEASE: ${{ needs.prepare-srpm.outputs.rpm_release }}
         run: |
           set -Eeuo pipefail
           SRPM="$(find srpms -maxdepth 1 -type f -name '*.src.rpm' -print -quit)"
@@ -145,8 +152,8 @@ jobs:
               TOPDIR="/work/.rpm-build/validation-rpmbuild"
               mkdir -p "${TOPDIR}"
               rpmbuild --rebuild --define "_topdir ${TOPDIR}" "${SRPM}"
-              test -n "$(find "${TOPDIR}/RPMS" -type f -name "bun-${VERSION}-1*.rpm" -print -quit)"
-              test -n "$(find "${TOPDIR}/RPMS" -type f -name "bun-relinking-${VERSION}-1*.rpm" -print -quit)"
+              test -n "$(find "${TOPDIR}/RPMS" -type f -name "bun-${VERSION}-${RPM_RELEASE}*.rpm" -print -quit)"
+              test -n "$(find "${TOPDIR}/RPMS" -type f -name "bun-relinking-${VERSION}-${RPM_RELEASE}*.rpm" -print -quit)"
               find "${TOPDIR}/RPMS" -type f -name "*.rpm" -size +0c -print
             '
       - name: Record validation result

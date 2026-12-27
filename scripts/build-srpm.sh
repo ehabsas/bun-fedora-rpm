@@ -76,6 +76,26 @@ else
   python3 /work/scripts/generate-rpm-changelog.py "${GENERATOR_ARGS[@]}"
 fi
 
+# Persist the selected RPM Release in the SPEC shipped inside the SRPM.
+# COPR rebuilds the source RPM without our command-line --define, so the
+# fallback macro itself must carry this exact release number.
+python3 - "${SPEC_FILE}" "${RPM_RELEASE_NUMBER}" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+release = sys.argv[2]
+text = path.read_text(encoding="utf-8")
+pattern = re.compile(r"(?m)^%\\{!\\?bun_release: %global bun_release [0-9]+\\}$")
+replacement = "%{!?bun_release: %global bun_release " + release + "}"
+updated, count = pattern.subn(lambda _match: replacement, text)
+if count != 1:
+    raise SystemExit(f"Expected exactly one bun_release fallback macro; found {count}")
+path.write_text(updated, encoding="utf-8")
+PY
+grep -Fqx "%{!?bun_release: %global bun_release ${RPM_RELEASE_NUMBER}}" "${SPEC_FILE}"
+
 # Sanitize every historical changelog entry as well as newly generated ones.
 # This protects existing bun.spec history before any RPM query expands macros.
 python3 /work/scripts/sanitize-rpm-changelog.py --spec "${SPEC_FILE}"
