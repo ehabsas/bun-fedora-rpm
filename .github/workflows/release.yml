@@ -100,9 +100,8 @@ jobs:
             RELEASE_EXISTS=true
             ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
             EXISTING_RELEASE="$(sed -nE -e "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" -e 's/^COPR-(SUBMITTED|SUCCESS|FAILED)-([0-9]+)\.json$/\2/p' <<< "${ASSET_NAMES}" | sort -n | tail -n1)"
-            SRPM_RELEASES="$(sed -nE "s/^bun-${VERSION}-([0-9]+)\.fc44\.src\.rpm$/\1/p" <<< "${ASSET_NAMES}")"
-            if [[ -n "${SRPM_RELEASES}" ]]; then SRPM_EXISTS=true; fi
             if [[ -n "${EXISTING_RELEASE}" ]]; then RPM_RELEASE="${EXISTING_RELEASE}"; fi
+            if grep -Fxq "bun-${VERSION}-${RPM_RELEASE}.fc44.src.rpm" <<< "${ASSET_NAMES}"; then SRPM_EXISTS=true; fi
             if grep -Fxq "COPR-SUCCESS-${RPM_RELEASE}.json" <<< "${ASSET_NAMES}"; then COPR_SUCCESS=true; fi
           fi
 
