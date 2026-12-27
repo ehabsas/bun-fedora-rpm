@@ -198,6 +198,17 @@ def update_spec(spec_text: str, version: str, entry: str, release_number: int = 
     )
     if count != 1:
         raise ValueError("Could not find exactly one Version field in bun.spec")
+    release_pattern = re.compile(
+        r"(?m)^%\\{!?\\?bun_release: %global bun_release [0-9]+\\}$"
+    )
+    spec_text, release_count = release_pattern.subn(
+        lambda _match: "%{!?bun_release: %global bun_release " + str(release_number) + "}",
+        spec_text,
+    )
+    if release_count != 1:
+        raise ValueError(
+            f"Expected exactly one bun_release fallback macro in bun.spec; found {release_count}"
+        )
     changelog_at = spec_text.index("%changelog") + len("%changelog")
     old = spec_text[changelog_at:].lstrip("\n")
     if re.search(rf"(?m)^\* .* - {re.escape(version)}-{release_number}$", old):

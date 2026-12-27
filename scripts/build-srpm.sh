@@ -7,7 +7,6 @@ if [[ ! "${RPM_RELEASE_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid RPM release number: ${RPM_RELEASE_NUMBER}" >&2
   exit 2
 fi
-RPM_DEFINE=(--define "bun_release ${RPM_RELEASE_NUMBER}")
 if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
   echo "Invalid Bun version: ${VERSION}" >&2
   exit 2
@@ -76,40 +75,24 @@ else
   python3 /work/scripts/generate-rpm-changelog.py "${GENERATOR_ARGS[@]}"
 fi
 
-# Persist the selected RPM Release in the SPEC shipped inside the SRPM.
-# COPR rebuilds the source RPM without our command-line --define, so the
-# fallback macro itself must carry this exact release number.
-python3 - "${SPEC_FILE}" "${RPM_RELEASE_NUMBER}" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-path = Path(sys.argv[1])
-release = sys.argv[2]
-text = path.read_text(encoding="utf-8")
-pattern = re.compile(r"(?m)^%\{!\?bun_release: %global bun_release [0-9]+\}$")
-replacement = "%{!?bun_release: %global bun_release " + release + "}"
-updated, count = pattern.subn(lambda _match: replacement, text)
-if count != 1:
-    raise SystemExit(f"Expected exactly one bun_release fallback macro; found {count}")
-path.write_text(updated, encoding="utf-8")
-PY
-grep -Fqx "%{!?bun_release: %global bun_release ${RPM_RELEASE_NUMBER}}" "${SPEC_FILE}"
 
 # Sanitize every historical changelog entry as well as newly generated ones.
 # This protects existing bun.spec history before any RPM query expands macros.
 python3 /work/scripts/sanitize-rpm-changelog.py --spec "${SPEC_FILE}"
 
-ACTUAL_VERSION="$(rpm -q --specfile "${SPEC_FILE}" "${RPM_DEFINE[@]}" --qf '%{VERSION}\n' | head -n1)"
-RPM_RELEASE="$(rpm -q --specfile "${SPEC_FILE}" "${RPM_DEFINE[@]}" --qf '%{RELEASE}\n' | head -n1)"
+ACTUAL_VERSION="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{VERSION}\n' | head -n1)"
+RPM_RELEASE="$(rpm -q --specfile "${SPEC_FILE}" --qf '%{RELEASE}\n' | head -n1)"
+SPEC_RELEASE="$(rpmspec -q --srpm --qf '%{RELEASE}\n' "${SPEC_FILE}" | head -n1)"
 RPM_RELEASE_ACTUAL="${RPM_RELEASE%.fc44}"
 CHANGELOG_NVR="$(awk '/^\* / { print $NF; exit }' "${SPEC_FILE}")"
 [[ "${ACTUAL_VERSION}" == "${VERSION}" ]]
 [[ "${RPM_RELEASE_ACTUAL}" == "${RPM_RELEASE_NUMBER}" ]]
+SPEC_RELEASE_ACTUAL="${SPEC_RELEASE%.fc44}"
+[[ "${SPEC_RELEASE_ACTUAL}" == "${RPM_RELEASE_NUMBER}" ]]
 [[ "${CHANGELOG_NVR}" == "${VERSION}-${RPM_RELEASE_NUMBER}" ]]
 
-rpmbuild -bs --define "_topdir ${TOPDIR}" "${RPM_DEFINE[@]}" "${SPEC_FILE}"
-rpmbuild -bp --nodeps --define "_topdir ${TOPDIR}" "${RPM_DEFINE[@]}" "${SPEC_FILE}"
+rpmbuild -bs --define "_topdir ${TOPDIR}" "${SPEC_FILE}"
+rpmbuild -bp --nodeps --define "_topdir ${TOPDIR}" "${SPEC_FILE}"
 mapfile -t SRPMS < <(find "${TOPDIR}/SRPMS" -maxdepth 1 -type f -name "bun-${VERSION}-${RPM_RELEASE_NUMBER}*.src.rpm" -size +0c)
 if [[ "${#SRPMS[@]}" -ne 1 ]]; then
   echo "Expected exactly one SRPM; found ${#SRPMS[@]}" >&2
@@ -132,4 +115,15 @@ if grep -qE '%autochangelog|%autorelease' "${TOPDIR}/srpm-changelog.txt"; then
   exit 1
 fi
 rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE}\n' "/work/dist/bun-${VERSION}-${RPM_RELEASE_NUMBER}.fc44.src.rpm"
+SRPM_SPEC_DIR="$(mktemp -d)"
+trap 'rm -rf "${SRPM_SPEC_DIR}"' EXIT
+rpm2cpio "/work/dist/bun-${VERSION}-${RPM_RELEASE_NUMBER}.fc44.src.rpm" | (
+  cd "${SRPM_SPEC_DIR}"
+  cpio -idm --quiet
+)
+EMBEDDED_SPEC="$(find "${SRPM_SPEC_DIR}" -type f -name bun.spec -print -quit)"
+test -n "${EMBEDDED_SPEC}"
+EMBEDDED_RELEASE="$(rpmspec -q --srpm --qf '%{RELEASE}\n' "${EMBEDDED_SPEC}" | head -n1)"
+EMBEDDED_RELEASE_NUMBER="${EMBEDDED_RELEASE%.fc44}"
+[[ "${EMBEDDED_RELEASE_NUMBER}" == "${RPM_RELEASE_NUMBER}" ]]
 sha256sum "/work/dist/bun-${VERSION}-${RPM_RELEASE_NUMBER}.fc44.src.rpm"

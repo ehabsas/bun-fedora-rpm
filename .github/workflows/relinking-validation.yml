@@ -9,11 +9,13 @@ on:
       - "scripts/build-relinking-bundle.sh"
       - "scripts/export-relinking-command.ts"
       - "scripts/test-relinking-build.py"
+      - "bun.spec"
   pull_request:
     paths:
       - "scripts/build-relinking-bundle.sh"
       - "scripts/export-relinking-command.ts"
       - "scripts/test-relinking-build.py"
+      - "bun.spec"
   workflow_dispatch:
     inputs:
       version:

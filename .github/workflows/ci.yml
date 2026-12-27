@@ -64,7 +64,7 @@ jobs:
             fedora:44 bash -s <<'FEDORA_SCRIPT'
           set -Eeuo pipefail
           set -x
-          dnf -y install rpm-build unzip
+          dnf -y install rpm-build unzip cpio
           rpmspec --parse /work/bun.spec >/tmp/bun-parsed.spec
           grep -Fq 'LLVM_MAJOR=' /tmp/bun-parsed.spec
           grep -Fq 'clang-${LLVM_MAJOR}' /tmp/bun-parsed.spec
@@ -81,6 +81,13 @@ jobs:
           grep -q 'BOOTSTRAP-SHA256SUMS' /work/dist/srpm-files.txt
           ! grep -Eq 'bun-linux-(x64|aarch64)\\.zip|bun-bootstrap' /work/dist/srpm-files.txt
           test -s "${SRPM}"
+          VERIFY_DIR="$(mktemp -d)"
+          rpm2cpio "${SRPM}" | (cd "${VERIFY_DIR}" && cpio -idm --quiet)
+          EMBEDDED_SPEC="$(find "${VERIFY_DIR}" -type f -name bun.spec -print -quit)"
+          test -n "${EMBEDDED_SPEC}"
+          EMBEDDED_RELEASE="$(rpmspec -q --srpm --qf '%{RELEASE}\\n' "${EMBEDDED_SPEC}" | head -n1)"
+          EMBEDDED_RELEASE_NUMBER="${EMBEDDED_RELEASE%.fc44}"
+          [[ "${EMBEDDED_RELEASE_NUMBER}" == "${RPM_RELEASE}" ]]
           FEDORA_SCRIPT
 
       - name: Upload validated SRPM
