@@ -85,7 +85,7 @@ jobs:
           rpm2cpio "${SRPM}" | (cd "${VERIFY_DIR}" && cpio -idm --quiet)
           EMBEDDED_SPEC="$(find "${VERIFY_DIR}" -type f -name bun.spec -print -quit)"
           test -n "${EMBEDDED_SPEC}"
-          EMBEDDED_RELEASE="$(rpmspec -q --srpm --qf '%{RELEASE}\\n' "${EMBEDDED_SPEC}" | head -n1)"
+          EMBEDDED_RELEASE="$(rpmspec -q --srpm --qf '%{RELEASE}\n' "${EMBEDDED_SPEC}" | head -n1)"
           EMBEDDED_RELEASE_NUMBER="${EMBEDDED_RELEASE%.fc44}"
           [[ "${EMBEDDED_RELEASE_NUMBER}" == "${RPM_RELEASE}" ]]
           FEDORA_SCRIPT

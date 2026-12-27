@@ -12,7 +12,7 @@ if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
   exit 2
 fi
 
-dnf -y install ca-certificates curl rpm-build coreutils findutils python3 tar gzip git jq
+dnf -y install ca-certificates curl rpm-build coreutils findutils python3 tar gzip git jq cpio
 TAG="bun-v${VERSION}"
 TOPDIR="/work/.rpm-build/srpm/rpmbuild"
 mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} /work/dist

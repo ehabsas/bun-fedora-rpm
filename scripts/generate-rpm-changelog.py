@@ -199,7 +199,7 @@ def update_spec(spec_text: str, version: str, entry: str, release_number: int = 
     if count != 1:
         raise ValueError("Could not find exactly one Version field in bun.spec")
     release_pattern = re.compile(
-        r"(?m)^%\\{!?\\?bun_release: %global bun_release [0-9]+\\}$"
+        r"(?m)^%\{!?\?bun_release: %global bun_release [0-9]+\}$"
     )
     spec_text, release_count = release_pattern.subn(
         lambda _match: "%{!?bun_release: %global bun_release " + str(release_number) + "}",
