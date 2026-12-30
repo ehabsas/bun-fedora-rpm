@@ -6,7 +6,7 @@ on:
     paths:
       - "packaging/relinking-status"
   schedule:
-    - cron: "0 * * * *"
+    - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
       version:
@@ -47,7 +47,7 @@ jobs:
           HOUR="$(TZ=Africa/Cairo date +%H)"
           HOUR_DECIMAL="$((10#${HOUR}))"
           if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]] && (( HOUR_DECIMAL < 4 )); then
-            echo "Cairo time is before 04:00; waiting for the next hourly retry."
+            echo "Cairo time is before 04:00; waiting for the next daily run."
             echo "run_allowed=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi

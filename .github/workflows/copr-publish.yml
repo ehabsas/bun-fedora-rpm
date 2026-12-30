@@ -127,7 +127,7 @@ jobs:
               echo "Resuming existing COPR build ${BUILD_ID}; no duplicate submission."
             elif [[ "${STATE_STATUS}" == "preflight" ]]; then
               python3 scripts/copr-submission-state.py mark-submitting --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --input "copr-state/${STATE_FILE}"
-              gh release upload "${TAG}" "copr-state/${STATE_FILE}" --clobber --repo "${GITHUB_REPOSITORY}"
+              scripts/replace-release-asset.sh "${TAG}" "copr-state/${STATE_FILE}"
               set -o pipefail
             else
               echo "::error::COPR state is '${STATE_STATUS}'; refusing to submit or reuse this SRPM."
@@ -148,7 +148,7 @@ jobs:
               exit 1
             fi
             python3 scripts/copr-submission-state.py mark-submitted --version "${VERSION}" --rpm-release "${RPM_RELEASE}" --build-id "${BUILD_ID}" --input "copr-state/${STATE_FILE}"
-            gh release upload "${TAG}" "copr-state/${STATE_FILE}" --clobber --repo "${GITHUB_REPOSITORY}"
+            scripts/replace-release-asset.sh "${TAG}" "copr-state/${STATE_FILE}"
             echo "Submitted COPR build: https://copr.fedorainfracloud.org/coprs/build/${BUILD_ID}"
           fi
           echo "build_id=${BUILD_ID}" >> "${GITHUB_OUTPUT}"
@@ -218,8 +218,8 @@ jobs:
               --build-id "${BUILD_ID}" --states "${states_json}" \
               --input "copr-state/${STATE_FILE}"
             cp "copr-state/${STATE_FILE}" "copr-state/COPR-FAILED-${RPM_RELEASE}.json"
-            gh release upload "${TAG}" "copr-state/${STATE_FILE}" "copr-state/COPR-FAILED-${RPM_RELEASE}.json" \
-              --clobber --repo "${GITHUB_REPOSITORY}"
+            scripts/replace-release-asset.sh "${TAG}" "copr-state/${STATE_FILE}"
+            scripts/replace-release-asset.sh "${TAG}" "copr-state/COPR-FAILED-${RPM_RELEASE}.json"
             echo "::error::COPR failed for RPM release ${RPM_RELEASE}; this SRPM is permanently blocked from resubmission."
           elif [[ "${status}" -ne 0 ]]; then
             echo "::warning::Could not prove all COPR chroots reached terminal failure; keeping the submitted claim to prevent duplicate builds."
@@ -237,5 +237,5 @@ jobs:
           set -Eeuo pipefail
           printf '{\n  "version": "%s",\n  "rpm_release": "%s",\n  "copr_build_id": "%s",\n  "verified_at": "%s"\n}\n' \
             "${VERSION}" "${RPM_RELEASE}" "${BUILD_ID}" "$(date -u --iso-8601=seconds)" > "COPR-SUCCESS-${RPM_RELEASE}.json"
-          gh release upload "bun-v${VERSION}" "COPR-SUCCESS-${RPM_RELEASE}.json" --clobber --repo "${GITHUB_REPOSITORY}"
+          scripts/replace-release-asset.sh "bun-v${VERSION}" "COPR-SUCCESS-${RPM_RELEASE}.json"
           gh release delete-asset "bun-v${VERSION}" "COPR-SUBMITTED-${RPM_RELEASE}.json" --yes --repo "${GITHUB_REPOSITORY}"
